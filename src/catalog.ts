@@ -4,7 +4,8 @@ import type { Bundle } from './bundle.js'
 import { MissingRequiredField, UnresolvedField } from './conditions.js'
 import { sortC, unique } from './json.js'
 import { Level, LevelNames, type Location, type Lookup, type Qualifiers } from './levels.js'
-import { Provenance, type ProvenanceLevel } from './provenance.js'
+import { provenanceOf, type ParsedLevels } from './parsed_levels.js'
+import type { Provenance, ProvenanceLevel } from './provenance.js'
 import {
   AbsentLevel,
   ProducedLevel,
@@ -146,13 +147,20 @@ function checkEnforce(enforce: Enforce | null): void {
   }
 }
 
-// A missing field the set requires: throw MissingRequiredField, or warn for a recommended field
-// under enforce required.
-function enforceRequirement(resolution: Resolution, row: RequirementRow, enforce: Enforce): Resolution {
-  resolution.requirement = row.requirement
-  if (row.requirement === 'required' || enforce === 'recommended') throw new MissingRequiredField(resolution, row)
-  console.warn(new MissingRequiredField(resolution, row))
-  return resolution
+// Check the named sets' requirements once, when the catalog opens. Under enforce required a missing
+// recommended field goes to console.warn in one MissingRequiredField; under recommended it throws with
+// the required ones. Throws when no named set has requirement rows.
+function enforceSets(sets: Lookups[], enforce: Enforce | null): void {
+  if (enforce === null) return
+  const binding = sets.filter((lookups) => lookups.set.requirements.length > 0)
+  if (binding.length === 0) {
+    throw new Error(`catalogues ${sets.map((lookups) => lookups.name).join(', ')} set no requirements, so nothing to enforce`)
+  }
+  const missing = binding.flatMap((lookups) => lookups.missing())
+  const raising = missing.filter(([, row]) => enforce === 'recommended' || row.requirement === 'required')
+  const warned = missing.filter(([, row]) => enforce === 'required' && row.requirement !== 'required')
+  if (warned.length > 0) console.warn(new MissingRequiredField(warned))
+  if (raising.length > 0) throw new MissingRequiredField(raising)
 }
 
 // The requests, answers and rows both catalogues share for one set.
@@ -161,12 +169,7 @@ class Lookups {
     readonly name: string,
     readonly set: CatalogueSet,
     readonly views: Map<string, LevelView>,
-    readonly enforce: Enforce | null,
-  ) {
-    if (enforce !== null && set.requirements.length === 0) {
-      throw new Error(`catalogue '${name}' sets no requirements, so nothing to enforce`)
-    }
-  }
+  ) {}
 
   // The request for a key, or for every key when `key` is null, narrowed by further qualifiers.
   // Throws when the set has no such key, or a qualifier names the kind or a value the key fixes.
@@ -185,13 +188,23 @@ class Lookups {
     return view.resolve(request)
   }
 
-  // The answer; a missing required field throws or warns as enforce says.
+  // The answer to one key; requirements were checked when the catalog opened.
   lookup(level: string, location: Location, key: string, qualifiers: Qualifiers): Resolution {
-    const resolution = this.answer(this.request(level, location, key, qualifiers))
-    const row =
-      resolution.status === 'missing' && this.enforce !== null ? this.set.requirementFor(level, location, key) : null
-    if (row === null || row.requirement === 'optional' || this.enforce === null) return resolution
-    return enforceRequirement(resolution, row, this.enforce)
+    return this.answer(this.request(level, location, key, qualifiers))
+  }
+
+  // Every required or recommended field a bound level lacks, with its requirement set; a field the
+  // catalogue cannot decide is not missing.
+  missing(): [Resolution, RequirementRow][] {
+    const found: [Resolution, RequirementRow][] = []
+    for (const row of this.set.requirements) {
+      if (row.requirement === 'optional' || !this.views.has(row.level)) continue
+      const resolution = this.answer(this.request(row.level, row.location as Location, row.key, {}))
+      if (resolution.status !== 'missing') continue
+      resolution.requirement = row.requirement
+      found.push([resolution, row])
+    }
+    return found
   }
 
   // The one field asked for, null when the level has none.
@@ -255,7 +268,7 @@ function fieldsFrame(rows: TableRow[]): TableRow[] {
 // 2.6.0 in abundance: the slots of DataCatalog's levels, holding names. The rule levels whose
 // version pattern admits the version give the levels; the set's entries for that pattern give each
 // level's fields. Lookups that several fields answer, or that an unreviewed level cannot, throw
-// UnresolvedField.
+// UnresolvedField. `enforce` checks the set's requirements against the rule's levels once, here.
 export class Catalog {
   readonly levels: ReadonlyMap<string, LevelNames>
   readonly #lookups: Lookups
@@ -285,7 +298,8 @@ export class Catalog {
         }),
       )
     }
-    const lookups = new Lookups(catalog, set, views, enforce)
+    const lookups = new Lookups(catalog, set, views)
+    enforceSets([lookups], enforce)
     const lookup: Lookup = {
       field: (level, location, key, qualifiers) => lookups.find(level, location, key, qualifiers),
       fields: (level, location, key) => lookups.findAll(level, location, key),
@@ -313,30 +327,29 @@ export class Catalog {
   }
 }
 
-// The set every data catalog composes: APB's own fields, so obs and var always answer.
-const BASE = 'apb'
-
-// What one result's fields mean to its consumers. Composes the named sets with apb, which is always
-// in; a key routes to the sets that define it, and two sets naming different fields for one key on
-// one level is an error. `levels.get('peptidoform_ion')?.layers.get('pep')` is MaxQuant's PEP
-// layer. Starts from the result's provenance JSON and fetches a Parquet file only when its data is
-// asked for. Ambiguous or unreviewed answers throw UnresolvedField.
+// What one result's fields mean to its consumers, as R's DataCatalog$new(result, ...). Composes the
+// named sets alone: apb_alpha, the fields apb2 convert writes, answers only when named. A key routes
+// to the sets that define it, and two sets naming different fields for one key on one level is an
+// error. With no set named, every name is the level's own. A named set that can answer nothing on
+// the result throws, saying what to run; `enforce` checks the requirements once, here.
+// `new DataCatalog(bundle, await read_parsed_levels(url), ['confidence_alpha']).levels.get('peptidoform_ion')?.layers.get('pep')`
+// is MaxQuant's PEP layer. Lookups read only the result's provenance JSON; a Parquet file is fetched
+// only when its data is asked for. Ambiguous or unreviewed answers throw UnresolvedField.
 export class DataCatalog {
   readonly levels: ReadonlyMap<string, Level>
   readonly #provenance: Provenance
   readonly #sets: Map<string, Lookups>
   readonly #known: Set<string>
 
-  private constructor(bundle: Bundle, provenance: Provenance, catalogs: string[], options: CatalogOptions) {
+  // Bind the catalogue sets to the levels of a result read_parsed_levels returned.
+  constructor(bundle: Bundle, result: ParsedLevels, catalogs: string[], options: CatalogOptions = {}) {
+    const provenance = provenanceOf(result)
     const enforce = options.enforce ?? null
     checkEnforce(enforce)
-    const names = unique([...catalogs, BASE])
-    this.#sets = new Map(names.map((name) => [name, dataLookups(bundle, provenance, name, enforce)]))
-    if (enforce !== null && ![...this.#sets.values()].some((lookups) => lookups.set.requirements.length > 0)) {
-      throw new Error(`catalogues ${names.join(', ')} set no requirements, so nothing to enforce`)
-    }
+    this.#sets = new Map(unique(catalogs).map((name) => [name, dataLookups(bundle, provenance, name)]))
     checkSharedKeys(this.#sets)
     this.#known = new Set([...this.#sets.values()].flatMap((lookups) => lookups.set.keys.map((key) => key.key)))
+    enforceSets([...this.#sets.values()], enforce)
     this.#provenance = provenance
     const lookup: Lookup = {
       field: (level, location, key, qualifiers) => this.#find(level, location, key, qualifiers),
@@ -346,16 +359,6 @@ export class DataCatalog {
       sets: new Map([...this.#sets.values()].map((lookups) => [lookups.set.vocabulary.prefix, lookups.alone()])),
     }
     this.levels = new Map([...provenance.levels.keys()].map((name) => [name, new Level(name, provenance, lookup)]))
-  }
-
-  // Bind the catalogue sets to the levels of the result whose provenance JSON is at `provenanceUrl`.
-  static async load(
-    bundle: Bundle,
-    provenanceUrl: string | URL,
-    catalogs: string[],
-    options: CatalogOptions = {},
-  ): Promise<DataCatalog> {
-    return new DataCatalog(bundle, await Provenance.load(provenanceUrl), catalogs, options)
   }
 
   // What the first catalogue set named holds and who uses it.
@@ -377,8 +380,11 @@ export class DataCatalog {
     return `<DataCatalog ${[...this.#sets.keys()].join(', ')}: ${[...this.levels.keys()].join(', ')}>`
   }
 
+  // The first set named; throws when no set was named.
   #first(): Lookups {
-    return this.#sets.values().next().value as Lookups
+    const first = this.#sets.values().next()
+    if (first.done === true) throw new Error('no catalogue set named')
+    return first.value
   }
 
   // The sets that define a key and declare every further qualifier asked; the first set that
@@ -419,10 +425,11 @@ export class DataCatalog {
   }
 }
 
-// One set bound to every level of a result; `enforce` applies where the set has requirements.
-function dataLookups(bundle: Bundle, provenance: Provenance, name: string, enforce: Enforce | null): Lookups {
+// One set bound to every level of a result.
+function dataLookups(bundle: Bundle, provenance: Provenance, name: string): Lookups {
   const set = catalogueSet(bundle, name)
   const annotations = set.annotations.filter((annotation) => annotationApplies(annotation, provenance.metadata))
+  checkAnswers(name, set, provenance, annotations)
   const views = new Map<string, LevelView>()
   for (const [levelName, level] of provenance.levels) {
     const version = level.ruleVersion()
@@ -436,7 +443,20 @@ function dataLookups(bundle: Bundle, provenance: Provenance, name: string, enfor
       }),
     )
   }
-  return new Lookups(name, set, views, set.requirements.length > 0 ? enforce : null)
+  return new Lookups(name, set, views)
+}
+
+// A set without vendor catalogues needs a source the result answers from: an app that has run or an
+// annotation convention the result records. Throws, saying what to run, when it can answer nothing.
+function checkAnswers(name: string, set: CatalogueSet, provenance: Provenance, annotations: AnnotationCatalogue[]): void {
+  const ran = set.producers.some((producer) => producerRan(producer, provenance.metadata))
+  if (set.needsReview || annotations.length > 0 || ran) return
+  const reasons = set.producers.map((producer) => pendingReason(producer))
+  if (set.annotations.length > 0) {
+    const conventions = sortC(set.annotations.map((found) => found.convention)).join(', ')
+    reasons.push(`the result records no sample annotation (${conventions}); run apb2 annotate`)
+  }
+  throw new Error(`${name}: ${reasons.join('; ') || 'no source of the set applies to the result'}`)
 }
 
 // Sets that share a key must name the same fields with it, level by level and slot by slot; a set

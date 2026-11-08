@@ -27,11 +27,13 @@ Columns keep the vendor's names: the posterior error probability is `PEP` in Max
 
 | Set | Fields |
 | --- | --- |
-| `abundance` | Intensities, and whether the software normalizes them across runs |
-| `confidence` | PEP and q-values per run and per feature |
-| `proteobench_entrapment` | Precursor q-values for ProteoBench's entrapment scoring |
-| `apb` | Fields APB writes for every vendor: ProForma identifiers, decoy and contaminant flags, sample annotations |
-| `chromatography` | Retention times, peak bounds and widths, with their unit |
+| `abundance_alpha` | Intensities, and whether the software normalizes them across runs |
+| `confidence_alpha` | PEP and q-values per run and per feature |
+| `proteobench_entrapment_alpha` | Precursor q-values for ProteoBench's entrapment scoring |
+| `apb_alpha` | Fields `apb2 convert` writes for every vendor: ProForma identifiers, decoy and contaminant flags |
+| `obs_annotation_alpha` | Each run's group and subject, from an SDRF or a prolfquapp table |
+| `apb_fasta_alpha` | apb-fasta's peptide verification, once it has run |
+| `chromatography_alpha` | Retention times, peak bounds and widths, with their unit |
 
 A lookup answers one of three ways:
 
@@ -47,13 +49,14 @@ This is apb-catalog's Python API in TypeScript, with the same classes and method
 | --- | --- |
 | `Bundle.load(url)` | The catalog bundle, from the URL of its `manifest.json` |
 | `new Catalog(bundle, software, version, set)` | From the rules alone, without data: `levels`, each slot holding names |
-| `await DataCatalog.load(bundle, provenanceUrl, sets)` | On one result, the sets composed with `apb`: `levels` with AnnData's slots, returning the data |
+| `await read_parsed_levels(url)` | One result, as R's `read_parsed_levels()`: `levels` with AnnData's slots by the vendor's own names, such as the whole `var()` |
+| `new DataCatalog(bundle, result, sets)` | On that result, the named sets alone: `levels` with AnnData's slots looked up by key, returning the data |
 | `catalogues(bundle)`, `rule_coverage(bundle, set)`, `catalogue_table(bundle)` | The sets, how each rule covers a set, every entry as a table |
 
 Two things differ from Python and R, because a browser fetches everything over HTTP:
 
 - The bundle is not shipped with the package: the app serves it next to the data, and `Bundle.load` fetches it once
-- `DataCatalog` starts from a result's provenance JSON, the Parquet result's `manifest.json`. Lookups read only that JSON; a data call fetches only the Parquet file it needs, by HTTP range request, once.
+- `read_parsed_levels` reads a result's provenance JSON, the Parquet result's `manifest.json`, alone. Lookups read only that JSON; a data call fetches only the Parquet file it needs, by HTTP range request, once.
 
 It does not convert vendor files. Convert with apb2, as Parquet:
 
@@ -75,9 +78,9 @@ Ask the rules which column a software version reports:
 import { Bundle, Catalog, DataCatalog } from '@anndata-omics-bridge/apb-catalog'
 
 const bundle = await Bundle.load('catalog/apb-catalog-bundle/manifest.json')
-const ion = new Catalog(bundle, 'DIA-NN', '2.2.0', 'abundance').levels.get('peptidoform_ion')
+const ion = new Catalog(bundle, 'DIA-NN', '2.2.0', 'abundance_alpha').levels.get('peptidoform_ion')
 ion?.layers.keys()
-// ['intensity', 'ms1_intensity', 'normalized_intensity', 'normalized_ms1_intensity']
+// ['intensity', 'intensity_ms1', 'intensity_norm_settings', 'intensity_ms1_norm_settings']
 ion?.layers.get('intensity')
 // 'Precursor_Quantity'
 ion?.layers.get('maxlfq')
@@ -87,7 +90,8 @@ ion?.layers.get('maxlfq')
 Get the data of a result:
 
 ```ts
-const catalog = await DataCatalog.load(bundle, 'results/result.parquet/manifest.json', ['confidence'])
+const result = await read_parsed_levels('results/result.parquet/manifest.json')
+const catalog = new DataCatalog(bundle, result, ['confidence_alpha'])
 const level = catalog.levels.get('peptidoform_ion')
 const pep = await level?.layers.get('pep')
 // { runs: string[], features: string[], values: Float64Array[] }, one array per run; null when absent

@@ -31,7 +31,12 @@ export interface DataCatalogCase {
   result: string
   catalogue: string
   enforce: 'required' | 'recommended' | null
+  // What opening the catalog raised or warned: the error's class with every missing field, as
+  // [level, location, key, requirement], or its message.
   error?: string
+  missing?: Json[]
+  message?: string
+  warning?: string
   requests?: RequestCase[]
   keys?: KeysCase[]
   fields?: Json[] | null

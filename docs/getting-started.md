@@ -26,8 +26,9 @@ import {
 const bundle = await Bundle.load('catalog/apb-catalog-bundle/manifest.json')
 bundle.version                       // '0.1.4'
 catalogues(bundle).map((row) => [row.catalogue, row.entries])
-// [['abundance', 45], ['confidence', 26], ['proteobench_entrapment', 7],
-//  ['apb', 268], ['chromatography', 58]]
+// [['abundance_alpha', 45], ['confidence_alpha', 26], ['proteobench_entrapment_alpha', 7],
+//  ['apb_alpha', 181], ['obs_annotation_alpha', 7], ['apb_fasta_alpha', 80],
+//  ['chromatography_alpha', 58]]
 ```
 
 ## Names without data
@@ -35,29 +36,29 @@ catalogues(bundle).map((row) => [row.catalogue, row.entries])
 `Catalog` takes a software name and version and answers from the rules alone; its levels hold names:
 
 ```ts
-const catalog = new Catalog(bundle, 'DIA-NN', '2.2.0', 'abundance')
+const catalog = new Catalog(bundle, 'DIA-NN', '2.2.0', 'abundance_alpha')
 Array.from(catalog.levels.keys())   // ['peptidoform_ion', 'protein']
 
 const ion = catalog.levels.get('peptidoform_ion')
 ion?.layers.keys()
-// ['intensity', 'ms1_intensity', 'normalized_intensity', 'normalized_ms1_intensity']
+// ['intensity', 'intensity_ms1', 'intensity_norm_settings', 'intensity_ms1_norm_settings']
 ion?.layers.get('intensity')         // 'Precursor_Quantity'
 ion?.layers.get('maxlfq')            // null: no MaxLFQ for precursors
 ion?.layers.name('maxlfq')
 // throws KeyError: peptidoform_ion layers has no key or field 'maxlfq'
 
-const apb = new Catalog(bundle, 'DIA-NN', '2.2.0', 'apb')
+const apb = new Catalog(bundle, 'DIA-NN', '2.2.0', 'apb_alpha')
 apb.levels.get('peptidoform_ion')?.var.select(['peptidoform_ion', 'protein_assignment'])
 // ['ProForma_ion', 'Protein_Group']
 ```
 
 ## Get the data of a result
 
-`DataCatalog.load` starts from the result's provenance JSON and composes the named sets with `apb`, which is always in:
+`read_parsed_levels` reads a result from its provenance JSON, as apbCatalogR's `read_parsed_levels()` does; `new DataCatalog` wraps it and composes the named sets alone; `apb_alpha` answers only when named:
 
 ```ts
-const result = 'results/maxquant_wide-peptidoform_ion.parquet/manifest.json'
-const confidence = await DataCatalog.load(bundle, result, ['confidence'])
+const result = await read_parsed_levels('results/maxquant_wide-peptidoform_ion.parquet/manifest.json')
+const confidence = new DataCatalog(bundle, result, ['confidence_alpha', 'apb_alpha'])
 const level = confidence.levels.get('peptidoform_ion')
 
 level?.layers.keys()                 // ['pep']
@@ -88,6 +89,21 @@ await level?.obs_names()             // ['S0', 'S1']
 
 `null` means the vendor reports no such field, or APB2 left it out because it held one value or none. A lookup is answered from the provenance JSON alone; only the data fetches a Parquet file.
 
+## The whole result
+
+The result itself holds each level as AnnData does, by the vendor's own names: the whole `var` and `obs` tables, `X()` and the other layers. `var()` is R's `result$levels$peptidoform_ion$var` and Python's `adata.var`:
+
+```ts
+const own = result.levels.get('peptidoform_ion')
+
+await own?.var()
+// Map { 'ProForma_ion' => ['F0', 'F1', 'F2'], 'Sequence' => ['v0', 'v1', 'v2'], …,
+//       'Charge' => Float64Array [1, 2, 3], …, 'apb_Contaminant' => [true, false, true] }: 20 columns
+await own?.obs()                     // Map { 'Raw_file' => ['S0', 'S1'], 'Experiment' => …, 'Fraction' => … }
+own?.layers.keys()                   // ['MS_MS_count', 'Retention_time', …, 'Score', 'PEP']
+await own?.layers.get('PEP')         // the same Layer as level.layers.get('pep')
+```
+
 ## Keys first, then the level's own names
 
 A name that is no key reads the level's own field of that name, as cf_xarray's accessor does; `keys()` and `has()` know keys only:
@@ -109,7 +125,7 @@ level?.layers.get('c:Score')         // throws: unknown key 'Score'
 Name several sets to read their keys together:
 
 ```ts
-const both = await DataCatalog.load(bundle, result, ['abundance', 'confidence'])
+const both = new DataCatalog(bundle, result, ['abundance_alpha', 'confidence_alpha'])
 both.levels.get('peptidoform_ion')?.layers.keys()   // ['intensity', 'pep']
 ```
 
@@ -118,22 +134,22 @@ both.levels.get('peptidoform_ion')?.layers.keys()   // ['intensity', 'pep']
 A qualifier the key leaves open is the second argument of `get` and `name`:
 
 ```ts
-const alphadia = 'results/alphadia_v2-peptidoform_ion.parquet/manifest.json'
-const chromatography = await DataCatalog.load(bundle, alphadia, ['chromatography'])
+const alphadia = await read_parsed_levels('results/alphadia_v2-peptidoform_ion.parquet/manifest.json')
+const chromatography = new DataCatalog(bundle, alphadia, ['chromatography_alpha'])
 const rt = chromatography.levels.get('peptidoform_ion')
 
 rt?.layers.name('retention_time', { unit: 'second' })   // 'precursor_rt_observed'
 await rt?.layers.get('retention_time', { unit: 'minute' })   // null: AlphaDIA's is in seconds
 ```
 
-A qualifier the key already fixes throws: in the `abundance` set, `layers.get('normalized_intensity', { normalization: 'none' })` throws "ask by key; normalized_intensity fixes normalization".
+A qualifier the key already fixes throws: in the `abundance_alpha` set, `layers.get('intensity_norm_settings', { normalization: 'none' })` throws "ask by key; intensity_norm_settings fixes normalization".
 
 ## Several columns for one key
 
 Where a key names several columns, such as the two SDRF factor values that both say `group`, `get` throws `UnresolvedField` and `select` reads them all:
 
 ```ts
-const annotated = await DataCatalog.load(bundle, 'results/edge-sdrf.parquet/manifest.json', [])
+const annotated = new DataCatalog(bundle, await read_parsed_levels('results/edge-sdrf.parquet/manifest.json'), [])
 const sdrf = annotated.levels.get('peptidoform_ion')
 
 sdrf?.obs.get('group')
@@ -147,16 +163,16 @@ await sdrf?.obs.select(['group'])
 
 | Call | Throws |
 | --- | --- |
-| Spectronaut `abundance`, `protein` level: `layers.get('normalized_intensity')` | `UnresolvedField`, unknown: `PG_Quantity` leaves kind unknown |
+| Spectronaut `abundance_alpha`, `protein` level: `layers.get('intensity_norm_settings', { aggregation: 'sum' })` | `UnresolvedField`, unknown: `PG_Quantity` leaves aggregation unknown |
 | apb-fasta's `var.get('peptide_in_fasta')` before apb-fasta ran | `UnresolvedField`, unknown: run `apb-fasta verify-peptides` |
 | `layers.name('maxlfq')` where there is none | `KeyError`; `get` returns `null` |
-| `new Catalog(bundle, 'DIA-NN', '3.0', 'confidence')` | `Error`: no packaged DIA-NN rule admits version '3.0' |
+| `new Catalog(bundle, 'DIA-NN', '3.0', 'confidence_alpha')` | `Error`: no packaged DIA-NN rule admits version '3.0' |
 
 ```ts
-const spectronaut = 'results/spectronaut-protein.parquet/manifest.json'
-const abundance = await DataCatalog.load(bundle, spectronaut, ['abundance'])
+const spectronaut = await read_parsed_levels('results/spectronaut-protein.parquet/manifest.json')
+const abundance = new DataCatalog(bundle, spectronaut, ['abundance_alpha'])
 try {
-  await abundance.levels.get('protein')?.layers.get('normalized_intensity')
+  await abundance.levels.get('protein')?.layers.get('intensity_norm_settings', { aggregation: 'sum' })
 } catch (error) {
   if (!(error instanceof UnresolvedField)) throw error
   error.resolution.status   // 'unknown'

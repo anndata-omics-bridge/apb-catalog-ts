@@ -130,15 +130,56 @@ function cellList(text: string, separator = ';'): string[] {
   return text === '' ? [] : text.split(separator)
 }
 
-// One key from its keys.csv row and the values its key_qualifiers.csv rows fix; a qualifier
-// without a row stays open.
-function rowKey(row: Row, fixed: Record<string, string>): Key {
-  return { key: row.key, kind: row.kind, fixed, psi_ms: cellList(row.psi_ms) }
+// A catalog.csv row's entry id: its software, location and name joined by `/`.
+function rowEntryId(row: Row): string {
+  return `${row.software}/${row.location}/${row.name}`
 }
 
-// Whether an entry of this kind with these qualifiers has this key.
-function keyDescribes(key: Key, kind: string, qualifiers: Record<string, string>): boolean {
-  return kind === key.kind && Object.entries(key.fixed).every(([name, value]) => qualifiers[name] === value)
+// A row's qualifier and value as one record, empty when the row has neither; half a pair, a pair
+// qualifying the kind, or a fixed other than true or false, or true without a qualifier, is refused.
+function rowPair(label: string, row: Row): Record<string, string> {
+  const { qualifier = '', value = '', fixed = '' } = row
+  if ((qualifier === '') !== (value === '')) {
+    throw new Error(`catalog.csv: ${label} has a qualifier and a value only together`)
+  }
+  if (qualifier === 'kind') throw new Error(`catalog.csv: ${label} qualifies the kind, which its kind column holds`)
+  if ((fixed !== 'true' && fixed !== 'false') || (fixed === 'true' && qualifier === '')) {
+    throw new Error(`catalog.csv: ${label} has fixed '${fixed}'; true on a row with a qualifier, else false`)
+  }
+  return qualifier === '' ? {} : { [qualifier]: value }
+}
+
+// A set's keys from its terms.csv rows, the catalogue's root: each key's kind and PSI-MS terms, the
+// same on every row of the key, and the qualifier values it fixes, one row per value; a row with
+// neither fixes none. apb-catalog checks the bundle's terms when it writes them.
+function termKeys(name: string, rows: Row[]): Key[] {
+  const grouped = new Map<string, Row[]>()
+  for (const row of rows) grouped.set(row.key, [...(grouped.get(row.key) ?? []), row])
+  return [...grouped].map(([key, found]) => {
+    const one = (column: string): string[] => sortC([...new Set(found.map((row) => row[column] ?? ''))])
+    const [kinds, terms] = [one('kind'), one('psi_ms')]
+    const [kind] = kinds
+    const [psi] = terms
+    if (kind === undefined || psi === undefined || kinds.length !== 1 || terms.length !== 1) {
+      throw new Error(
+        `${name}: key '${key}' has the kinds ${kinds.join(', ')} and the PSI-MS terms ${terms.join(', ')}; every row of a key has one of each`,
+      )
+    }
+    const fixed: Record<string, string> = {}
+    for (const row of found) if (row.qualifier !== '') fixed[row.qualifier] = row.value
+    return { key, kind, fixed, psi_ms: cellList(psi) }
+  })
+}
+
+// The requirement rows of a set's terms.csv: one per term, a key at one location, that states one.
+function termRequirements(rows: Row[]): RequirementRow[] {
+  const found = new Map<string, RequirementRow>()
+  for (const row of rows) {
+    if (row.requirement === '') continue
+    const [level = '', attribute = ''] = row.location.split('/')
+    found.set(`${row.key}\x1f${row.location}`, { level, location: attribute, key: row.key, requirement: row.requirement })
+  }
+  return [...found.values()]
 }
 
 // Where an entry's field lives, from its id: a layer by its key, an obs or var column by its column,
@@ -163,20 +204,19 @@ function addressReference(entryId: string, address: EntryAddress): EntryReferenc
   return { level, location, name: null, table: null, prefix: column.slice(0, -1) }
 }
 
-// One entry from its entries.csv row, its other qualifiers and the key they match: exactly one.
-function rowEntry(bundle: Bundle, row: Row, address: EntryAddress, qualifiers: Record<string, string>, keys: Key[]): Entry {
-  const matching = keys.filter((key) => keyDescribes(key, row.kind, qualifiers)).map((key) => key.key)
-  const [key] = matching
-  if (matching.length !== 1 || key === undefined) {
-    throw new Error(`${row.entry_id}: matches the keys ${matching.join(', ')}, not exactly one`)
-  }
+// One entry from its catalog.csv rows, one per qualifier, with its key.
+function rowEntry(bundle: Bundle, rows: Row[], address: EntryAddress, keys: Map<string, Key>): Entry {
+  const [head] = rows
+  const key = head === undefined ? undefined : keys.get(head.key)
+  if (head === undefined || key === undefined) throw new Error(`${address.source}: a field has no key`)
+  const id = rowEntryId(head)
   return {
-    entry_id: row.entry_id,
+    entry_id: id,
     software_version_pattern: entryPatterns(bundle, address),
-    reference: addressReference(row.entry_id, address),
-    key,
-    kind: row.kind,
-    qualifiers,
+    reference: addressReference(id, address),
+    key: key.key,
+    kind: key.kind,
+    qualifiers: Object.assign({}, ...rows.map((row) => rowPair(id, row))) as Record<string, string>,
   }
 }
 
@@ -238,11 +278,6 @@ function catalogueRows(bundle: Bundle, table: string): Row[] {
     }
     return found.rows
   })
-}
-
-// An entry is its id and kind: one id holds two kinds where one column has two meanings.
-function entryName(row: Row): string {
-  return `${row.entry_id}\x1f${row.kind}`
 }
 
 // The entry with its reference bound to one level's column, its id naming that column.
@@ -343,25 +378,18 @@ export class CatalogueSet {
       throw new Error(`unknown catalogue '${name}'; packaged: ${setNames(bundle).join(', ')}`)
     }
     const setVocab = setVocabulary(head, rows('kinds'), rows('qualifiers'), rows('qualifier_values'))
-    const fixed = new Map<string, Record<string, string>>()
-    for (const row of rows('key_qualifiers')) {
-      fixed.set(row.key, { ...fixed.get(row.key), [row.qualifier]: row.value })
-    }
-    const keys = rows('keys').map((row) => rowKey(row, fixed.get(row.key) ?? {}))
-    const qualifiers = new Map<string, Record<string, string>>()
-    for (const row of rows('entry_qualifiers')) {
-      qualifiers.set(entryName(row), { ...qualifiers.get(entryName(row)), [row.qualifier]: row.value })
-    }
+    const keys = termKeys(name, rows('terms'))
+    const byKey = new Map(keys.map((key) => [key.key, key]))
     const bySource = new Map<string, Entry[]>()
-    for (const row of rows('entries')) {
-      const address = entryAddress(row.entry_id)
-      const entry = rowEntry(bundle, row, address, qualifiers.get(entryName(row)) ?? {}, keys)
-      qualifiers.delete(entryName(row))
-      bySource.set(address.source, [...(bySource.get(address.source) ?? []), entry])
+    const fields = new Map<string, Row[]>()
+    for (const row of rows('catalog')) {
+      const field = JSON.stringify([rowEntryId(row), row.key])
+      fields.set(field, [...(fields.get(field) ?? []), row])
     }
-    if (qualifiers.size > 0) {
-      const stray = sortC([...qualifiers.keys()].map((found) => found.replace('\x1f', ' ')))
-      throw new Error(`${name}: entry_qualifiers.csv qualifies no entry ${stray.join(', ')}`)
+    for (const field of fields.values()) {
+      const address = entryAddress(rowEntryId(field[0] as Row))
+      const entry = rowEntry(bundle, field, address, byKey)
+      bySource.set(address.source, [...(bySource.get(address.source) ?? []), entry])
     }
     const runs = rows('producers')
     const vendors = new Map<string, Entry[]>()
@@ -391,12 +419,7 @@ export class CatalogueSet {
     this.producers = producers
     this.annotations = annotations
     this.keys = keys
-    this.requirements = rows('requirements').map((row) => ({
-      level: row.level,
-      location: row.location,
-      key: row.key,
-      requirement: row.requirement,
-    }))
+    this.requirements = termRequirements(rows('terms'))
     for (const row of this.requirements) this.key(row.key)
     for (const catalogue of this.catalogues) {
       for (const variant of catalogue.variants) {

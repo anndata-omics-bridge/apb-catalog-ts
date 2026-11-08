@@ -32,19 +32,19 @@ export class UnresolvedField extends Error {
   }
 }
 
-// A field the catalogue set requires is missing. Thrown, or passed to console.warn for a
-// recommended field when the lookup enforces required.
+// Fields the named sets require are missing, every one listed, one line each. Thrown when a catalog
+// opens under enforce, or passed to console.warn for recommended fields under enforce required.
 export class MissingRequiredField extends Error {
   override name = 'MissingRequiredField'
-  readonly resolution: Resolution
-  readonly row: RequirementRow
+  readonly missing: [Resolution, RequirementRow][]
 
-  constructor(resolution: Resolution, row: RequirementRow) {
-    super(
-      `${row.requirement} field ${wanted(resolution.request)} on ${row.level} is missing: ` +
-        resolution.reasons.join('; '),
-    )
-    this.resolution = resolution
-    this.row = row
+  constructor(missing: [Resolution, RequirementRow][]) {
+    super(missing.map(([resolution, row]) => missingLine(resolution, row)).join('\n'))
+    this.missing = missing
   }
+}
+
+// One missing field: its requirement, what was asked, on which level, and why it is absent.
+function missingLine(resolution: Resolution, row: RequirementRow): string {
+  return `${row.requirement} field ${wanted(resolution.request)} on ${row.level} is missing: ` + resolution.reasons.join('; ')
 }

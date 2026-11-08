@@ -5,5 +5,6 @@ export { Catalog, DataCatalog, type CatalogOptions, type Enforce } from './catal
 export { MissingRequiredField, UnresolvedField } from './conditions.js'
 export { catalogues, rule_coverage } from './coverage.js'
 export type { Qualifiers } from './levels.js'
+export { read_parsed_levels, type ParsedLayers, type ParsedLevel, type ParsedLevels } from './parsed_levels.js'
 export type { Column, Layer } from './provenance.js'
 export { catalogue_table, type TableRow } from './table.js'

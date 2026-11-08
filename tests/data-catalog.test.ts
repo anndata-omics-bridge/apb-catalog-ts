@@ -3,9 +3,9 @@
 
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { Bundle, DataCatalog } from '../src/index.js'
+import { Bundle, DataCatalog, read_parsed_levels } from '../src/index.js'
 import { Mismatches, type DataCatalogCase } from './cases.js'
-import { BUNDLE, keysOutcome, named, outcomeOf, readCases, serve, slotOf, unpackResults, type Served } from './support.js'
+import { BUNDLE, keysOutcome, named, openedOf, outcomeOf, readCases, serve, slotOf, unpackResults, type Served } from './support.js'
 
 let served: Served
 let bundle: Bundle
@@ -21,13 +21,16 @@ test('DataCatalog answers every test-bundle case as apb-catalog does', async (co
   const mismatches = new Mismatches()
   for (const found of readCases('data_catalog.json') as unknown as DataCatalogCase[]) {
     const label = `${found.result} ${found.catalogue} ${found.enforce ?? ''}`
-    const provenance = served.url(`results/${found.result}.parquet/manifest.json`)
+    const result = await read_parsed_levels(served.url(`results/${found.result}.parquet/manifest.json`))
     const options = { enforce: found.enforce }
-    if (found.error !== undefined) {
-      await assert.rejects(DataCatalog.load(bundle, provenance, [found.catalogue], options), Error, label)
-      continue
-    }
-    const catalog = await DataCatalog.load(bundle, provenance, [found.catalogue], options)
+    const { catalog, opened } = openedOf(() => new DataCatalog(bundle, result, [found.catalogue], options))
+    const recorded = Object.fromEntries(
+      (['error', 'missing', 'message', 'warning'] as const).flatMap((name) =>
+        found[name] === undefined ? [] : [[name, found[name]]],
+      ),
+    )
+    mismatches.compare(opened, recorded, `${label} opening`)
+    if (catalog === null) continue
     for (const request of found.requests ?? []) {
       const slot = slotOf(catalog.levels, request.level, request.location)
       mismatches.compare(

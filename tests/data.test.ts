@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { parquetReadObjects, type AsyncBuffer } from 'hyparquet'
 import { compressors } from 'hyparquet-compressors'
-import { Bundle, DataCatalog } from '../src/index.js'
+import { Bundle, DataCatalog, read_parsed_levels } from '../src/index.js'
 import type { Level } from '../src/levels.js'
 import { BUNDLE, serve, unpackResults, type Served } from './support.js'
 
@@ -35,7 +35,7 @@ async function rows(result: string, file: string): Promise<Array<Record<string, 
 
 // The peptidoform_ion level of a result, read through the named sets.
 async function ion(result: string, ...sets: string[]): Promise<Level> {
-  const catalog = await DataCatalog.load(bundle, served.url(`results/${result}.parquet/manifest.json`), sets)
+  const catalog = new DataCatalog(bundle, await read_parsed_levels(served.url(`results/${result}.parquet/manifest.json`)), sets)
   const level = catalog.levels.get('peptidoform_ion')
   assert.ok(level !== undefined)
   return level
@@ -43,7 +43,7 @@ async function ion(result: string, ...sets: string[]): Promise<Level> {
 
 test('a layer gives one array per run, named by the obs and var key columns', async () => {
   const result = 'maxquant_wide-peptidoform_ion'
-  const pep = await (await ion(result, 'confidence')).layers.get('pep')
+  const pep = await (await ion(result, 'confidence_alpha')).layers.get('pep')
   assert.ok(pep !== null)
   const stored = await rows(result, 'layers/PEP.parquet')
   const obs = await rows(result, 'obs.parquet')
@@ -59,7 +59,7 @@ test('a layer gives one array per run, named by the obs and var key columns', as
 
 test('a var column gives one value per feature, as strings or booleans', async () => {
   const result = 'maxquant_wide-peptidoform_ion'
-  const level = await ion(result, 'apb')
+  const level = await ion(result, 'apb_alpha')
   const vars = await rows(result, 'var.parquet')
   assert.deepEqual(await level.var.get('peptidoform_ion'), vars.map((row) => row.ProForma_ion))
   assert.deepEqual(await level.var.get('decoy'), vars.map((row) => row.apb_Decoy))
@@ -68,11 +68,11 @@ test('a var column gives one value per feature, as strings or booleans', async (
 test('an obs column gives one value per run', async () => {
   const result = 'edge-prolfquapp'
   const obs = await rows(result, 'obs.parquet')
-  assert.deepEqual(await (await ion(result, 'apb')).obs.get('group'), obs.map((row) => row.group))
+  assert.deepEqual(await (await ion(result, 'obs_annotation_alpha')).obs.get('group'), obs.map((row) => row.group))
 })
 
 test('a missing field gives null and fetches nothing', async () => {
-  const level = await ion('maxquant_wide-peptidoform_ion', 'confidence')
+  const level = await ion('maxquant_wide-peptidoform_ion', 'confidence_alpha')
   served.requests.length = 0
   assert.equal(await level.layers.get('q_value'), null)
   assert.equal(served.requests.length, 0)

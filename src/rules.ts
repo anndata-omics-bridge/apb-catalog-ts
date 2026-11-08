@@ -79,7 +79,7 @@ export function softwareVersions(bundle: Bundle): SoftwareVersion[] {
 // version's levels in the order the entries first name them.
 export function ruleLevels(bundle: Bundle): RuleLevel[] {
   return bundle.memo('rule_levels', () => {
-    const entries = bundle.csv('catalogues', 'entries.csv').rows.map((row) => entryAddress(row.entry_id))
+    const entries = bundle.csv('catalogues', 'catalog.csv').rows.map((row) => entryAddress(`${row.software}/${row.location}/${row.name}`))
     const found: RuleLevel[] = []
     for (const version of softwareVersions(bundle)) {
       const named = entries.filter((address) => holdsFor(address, version))

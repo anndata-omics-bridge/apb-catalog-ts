@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { KeyError } from '../src/conditions.js'
-import { Bundle, Catalog, DataCatalog, UnresolvedField } from '../src/index.js'
+import { Bundle, Catalog, DataCatalog, read_parsed_levels, UnresolvedField } from '../src/index.js'
 import { isObject } from '../src/json.js'
 import type { Level } from '../src/levels.js'
 import { BUNDLE, serve, unpackResults, type Served } from './support.js'
@@ -35,14 +35,14 @@ before(async () => {
 after(() => served.close())
 
 async function ion(result: string, ...sets: string[]): Promise<Level> {
-  const catalog = await DataCatalog.load(bundle, served.url(`results/${result}.parquet/manifest.json`), sets)
+  const catalog = new DataCatalog(bundle, await read_parsed_levels(served.url(`results/${result}.parquet/manifest.json`)), sets)
   const level = catalog.levels.get('peptidoform_ion')
   assert.ok(level !== undefined)
   return level
 }
 
 test('get gives null where name throws KeyError: a key the level lacks, or a name that is neither', async () => {
-  const level = await ion('maxquant_wide-peptidoform_ion', 'confidence')
+  const level = await ion('maxquant_wide-peptidoform_ion', 'confidence_alpha')
   assert.equal(level.layers.name('pep'), 'PEP')
   assert.equal(await level.layers.get('q_value'), null)
   assert.throws(() => level.layers.name('q_value'), KeyError)
@@ -51,7 +51,7 @@ test('get gives null where name throws KeyError: a key the level lacks, or a nam
 })
 
 test('a name that is no key reads the level\'s own field; keys() and has() know keys only', async () => {
-  const level = await ion('maxquant_wide-peptidoform_ion', 'confidence')
+  const level = await ion('maxquant_wide-peptidoform_ion', 'confidence_alpha')
   assert.equal(level.layers.name('Score'), 'Score')
   assert.ok((await level.layers.get('Score')) !== null)
   assert.deepEqual(level.layers.keys(), ['pep'])
@@ -61,20 +61,22 @@ test('a name that is no key reads the level\'s own field; keys() and has() know 
 })
 
 test('a qualifier the key leaves open narrows it; one the key fixes, or kind, throws', async () => {
-  const chromatography = await ion('alphadia_v2-peptidoform_ion', 'chromatography')
+  const chromatography = await ion('alphadia_v2-peptidoform_ion', 'chromatography_alpha')
   assert.equal(chromatography.layers.name('retention_time', { unit: 'second' }), 'precursor_rt_observed')
   assert.equal(await chromatography.layers.get('retention_time', { unit: 'minute' }), null)
-  const abundance = await ion('alphadia_v2-peptidoform_ion', 'abundance')
-  assert.throws(() => abundance.layers.get('normalized_intensity', { normalization: 'none' }), /ask by key; normalized_intensity fixes normalization/)
+  const abundance = await ion('alphadia_v2-peptidoform_ion', 'abundance_alpha')
+  assert.throws(() => abundance.layers.get('intensity_norm_settings', { normalization: 'none' }), /ask by key; intensity_norm_settings fixes normalization/)
   assert.throws(() => abundance.layers.get('intensity', { kind: 'intensity' }), /fixes kind/)
   assert.throws(() => abundance.layers.get('intensities', { unit: 'second' }), /unknown key 'intensities'/)
 })
 
-test('an app\'s field waits until the app has run; a varm field is named table/column', async () => {
-  const unverified = await ion('maxquant_wide-peptidoform_ion', 'apb')
-  assert.throws(() => unverified.var.get('peptide_in_fasta'), UnresolvedField)
-  assert.ok(!unverified.var.has('peptide_in_fasta'))
-  const catalog = await DataCatalog.load(bundle, served.url(`results/${MAXQUANT}/verified.json`), [])
+test('an app\'s set opens once the app has run; a varm field is named table/column', async () => {
+  await assert.rejects(
+    ion('maxquant_wide-peptidoform_ion', 'apb_fasta_alpha'),
+    /apb_fasta_alpha: apb-fasta has not run on this result; run `apb-fasta verify-peptides`/,
+  )
+  const verifiedResult = await read_parsed_levels(served.url(`results/${MAXQUANT}/verified.json`))
+  const catalog = new DataCatalog(bundle, verifiedResult, ['apb_fasta_alpha'])
   const verified = catalog.levels.get('peptidoform_ion')
   assert.ok(verified !== undefined)
   assert.equal(verified.var.name('peptide_in_fasta'), 'fasta_validation/peptide_in_fasta')
@@ -82,7 +84,7 @@ test('an app\'s field waits until the app has run; a varm field is named table/c
 })
 
 test('select reads every column a key names, where get throws because there are several', async () => {
-  const level = await ion('edge-sdrf', 'apb')
+  const level = await ion('edge-sdrf', 'obs_annotation_alpha')
   assert.throws(() => level.obs.get('group'), UnresolvedField)
   const groups = await level.obs.select(['group'])
   assert.deepEqual([...groups.keys()], ['factor_value_treatment', 'factor_value_dose'])
@@ -92,17 +94,17 @@ test('select reads every column a key names, where get throws because there are 
 })
 
 test('a Catalog level holds names: get gives the name or null, and there are no own names', () => {
-  const level = new Catalog(bundle, 'DIA-NN', '1.7', 'abundance').levels.get('peptidoform_ion')
+  const level = new Catalog(bundle, 'DIA-NN', '1.7', 'abundance_alpha').levels.get('peptidoform_ion')
   assert.ok(level !== undefined)
   assert.equal(level.layers.get('intensity'), 'Precursor_Quantity')
-  assert.equal(level.layers.name('normalized_intensity'), 'Precursor_Normalised')
-  assert.equal(level.layers.get('directlfq'), null)
-  assert.throws(() => level.layers.name('directlfq'), KeyError)
+  assert.equal(level.layers.name('intensity_norm_settings'), 'Precursor_Normalised')
+  assert.equal(level.layers.get('ibaq'), null)
+  assert.throws(() => level.layers.name('ibaq'), KeyError)
   assert.equal(level.layers.get('Precursor_Quantity'), null)
 })
 
 test('a prefix tells a key from the vendor column of its name', async () => {
-  const level = await ion('sage-peptidoform_ion', 'confidence')
+  const level = await ion('sage-peptidoform_ion', 'confidence_alpha')
   assert.equal(level.var.name('q_value'), 'q_value')
   assert.equal(level.var.name('v:q_value'), 'q_value')
   assert.equal(level.var.name('c:quantification_q_value'), 'q_value')
@@ -114,14 +116,14 @@ test('a prefix tells a key from the vendor column of its name', async () => {
 })
 
 test('a prefix of no composed set, a key its set lacks, or a qualified vendor name throws', async () => {
-  const level = await ion('sage-peptidoform_ion', 'confidence')
-  assert.throws(() => level.var.get('a:intensity'), /unknown prefix 'a' in 'a:intensity'; prefixes: apb, c, v/)
+  const level = await ion('sage-peptidoform_ion', 'confidence_alpha')
+  assert.throws(() => level.var.get('a:intensity'), /unknown prefix 'a' in 'a:intensity'; prefixes: c, v/)
   assert.throws(() => level.var.get('c:intensity'), /unknown key 'intensity'/)
   assert.throws(() => level.var.get('v:q_value', { stage: 'run' }), /takes no qualifiers/)
 })
 
 test('a catalog answers its own prefix and no vendor name', () => {
-  const ion = new Catalog(bundle, 'DIA-NN', '2.6.0', 'abundance').levels.get('peptidoform_ion')
+  const ion = new Catalog(bundle, 'DIA-NN', '2.6.0', 'abundance_alpha').levels.get('peptidoform_ion')
   assert.ok(ion !== undefined)
   assert.equal(ion.layers.get('a:intensity'), 'Precursor_Quantity')
   assert.equal(ion.layers.get('v:Precursor_Quantity'), null)

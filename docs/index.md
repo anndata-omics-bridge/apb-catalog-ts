@@ -3,7 +3,8 @@
 apb-catalog's API in TypeScript, published as `@anndata-omics-bridge/apb-catalog`: look up the fields of an [APB](https://anndata-omics-bridge.github.io/apb2/) result by meaning, such as a PEP or an unnormalized intensity, in the browser, without naming vendor columns.
 
 ```ts
-const catalog = await DataCatalog.load(bundle, 'results/result.parquet/manifest.json', ['confidence'])
+const result = await read_parsed_levels('results/result.parquet/manifest.json')
+const catalog = new DataCatalog(bundle, result, ['confidence_alpha'])
 const pep = await catalog.levels.get('peptidoform_ion')?.layers.get('pep')
 // MaxQuant's PEP, Spectronaut's EG_PEP: one array per run, or null when the result has none
 ```

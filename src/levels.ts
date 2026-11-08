@@ -1,12 +1,12 @@
 // A result's levels read through a catalog: AnnData's slots, looked up by key as cf_xarray does;
 // apb_catalog.levels.
 //
-// `(await DataCatalog.load(bundle, url, ['abundance'])).levels.get('protein')?.layers.get('maxlfq')`
-// is the protein level's MaxLFQ layer. A name is looked up as one of the catalog's keys first, then
+// `new DataCatalog(bundle, await read_parsed_levels(url), ['abundance_alpha']).levels.get('protein')?.layers.get('intensity')`
+// is the protein level's intensity layer. A name is looked up as one of the catalog's keys first, then
 // as the level's own name in that slot; `get` gives null when it is neither, and `name` throws
 // KeyError. Lookups are answered at once from the provenance JSON; data arrives as a promise.
 //
-// `new Catalog(bundle, 'DIA-NN', '1.9.2', 'abundance').levels.get('peptidoform_ion')?.layers.get('intensity')`
+// `new Catalog(bundle, 'DIA-NN', '1.9.2', 'abundance_alpha').levels.get('peptidoform_ion')?.layers.get('intensity')`
 // is 'Precursor_Quantity': the same slots without data hold names.
 //
 // A prefix makes a lookup exact: a set's prefix asks that set alone, 'c:q_value' the confidence

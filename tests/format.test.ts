@@ -5,7 +5,7 @@ import { cpSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { Bundle, DataCatalog } from '../src/index.js'
+import { Bundle, read_parsed_levels } from '../src/index.js'
 import { isObject } from '../src/json.js'
 import { BUNDLE, readJson, serve, unpackResults, type Served } from './support.js'
 
@@ -42,9 +42,8 @@ test('a bundle of an older format is refused', async () => {
 })
 
 test('a result of another Parquet format version is refused', async () => {
-  const bundle = await Bundle.load(served.url('bundle/manifest.json'))
   await assert.rejects(
-    DataCatalog.load(bundle, served.url(`results/${RESULT}/manifest.json`), ['confidence']),
+    read_parsed_levels(served.url(`results/${RESULT}/manifest.json`)),
     /apb2-parsed-levels-parquet version 8; @anndata-omics-bridge\/apb-catalog reads apb2-parsed-levels-parquet version 9/,
   )
 })

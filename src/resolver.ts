@@ -7,7 +7,8 @@ import { READS, UNKNOWN, type Accepted, type Entry, type EntryReference, type Re
 // A consumer's question: one level and location, constrained by a kind and accepted qualifier
 // values. `key` names the access key asked for and `kind` the kind it stands for, null when the
 // request spans every key; `qualifiers` hold the values the key fixes, plus any further
-// qualifiers asked. Qualifiers left out accept any value; an entry that leaves its kind or a
+// qualifiers asked. A request for a key answers with that key's entries; an entry of another key
+// only keeps it undecided. Qualifiers left out accept any value; an entry that leaves its kind or a
 // qualifier unknown is undecided unless the request accepts "unknown" there.
 export interface FieldRequest {
   level: string
@@ -34,27 +35,29 @@ export interface Pending {
 
 export type Status = 'resolved' | 'ambiguous' | 'unknown' | 'missing'
 
+// Whether an entry answers the request apart from qualifiers it leaves unknown: an entry of the key
+// asked for, or of another key when it leaves unknown what the request asks.
 function requestAdmits(request: FieldRequest, entry: Entry): boolean {
   const selects = request.location === null || (READS[request.location] ?? []).includes(entry.reference.location)
-  return selects && requestMismatched(request, entry).length === 0
+  const keyed = request.key === null || entry.key === request.key || requestUndecided(request, entry).length > 0
+  return selects && requestMismatched(request, entry).length === 0 && keyed
 }
 
-// What the request asks that an entry's known kind or values contradict.
+// What the request asks that an entry's kind or known values contradict.
 function requestMismatched(request: FieldRequest, entry: Entry): string[] {
-  const kind = request.kind !== null && entry.kind !== UNKNOWN && entry.kind !== request.kind
+  const kind = request.kind !== null && entry.kind !== request.kind
   const qualifiers = Object.entries(request.qualifiers)
     .filter(([name, accepted]) => entry.qualifiers[name] !== UNKNOWN && !accepted.includes(entry.qualifiers[name] as string))
     .map(([name]) => name)
   return kind ? ['kind', ...qualifiers] : qualifiers
 }
 
-// What the request asks that an entry leaves unknown: its kind or qualifiers.
+// What the request asks that an entry leaves unknown: its qualifiers with the value unknown. A kind is
+// always known; a field whose meaning the reviewer could not establish is not catalogued.
 function requestUndecided(request: FieldRequest, entry: Entry): string[] {
-  const kind = request.kind !== null && request.kind !== UNKNOWN && entry.kind === UNKNOWN
-  const qualifiers = Object.entries(request.qualifiers)
+  return Object.entries(request.qualifiers)
     .filter(([name, accepted]) => entry.qualifiers[name] === UNKNOWN && !accepted.includes(UNKNOWN))
     .map(([name]) => name)
-  return kind ? ['kind', ...qualifiers] : qualifiers
 }
 
 function newCandidate(entry: Entry, undecided: string[] = []): Candidate {

@@ -12,11 +12,30 @@ Everything is imported from `@anndata-omics-bridge/apb-catalog`. Each call answe
 
 A bundle of another format than the package reads is refused: a newer one with "update @anndata-omics-bridge/apb-catalog".
 
+## Results
+
+| Call | Returns | R |
+| --- | --- | --- |
+| `await read_parsed_levels(url)` | `ParsedLevels`, from the URL of the result's `manifest.json`; only that JSON is fetched; another Parquet format version is refused | `read_parsed_levels(path)` |
+| `result.levels` | `ReadonlyMap<string, ParsedLevel>`: one level per name, in the result's order | `result$levels` |
+| `result.uns`, `result.metadata` | the root parse record; the root post-parse records, such as `sdrf` or `fasta` | `result$uns`, `result$metadata` |
+
+| Member of a `ParsedLevel` | Returns | R |
+| --- | --- | --- |
+| `var()`, `obs()` | `Promise<Map<string, Column>>`: every column, in the result's order, the vendor's own included | `level$var`, `level$obs` |
+| `X()` | `Promise<Layer>`: the primary layer | `level$X` |
+| `layers.keys()`, `layers.get(name)` | the other layers' names; `Promise<Layer \| null>` by name | `level$layers` |
+| `obs_names()`, `var_names()` | `Promise<string[]>`: the key columns, joined by `\|` | `level$obs_names`, `level$var_names` |
+| `uns` | `{ apb }`: the level's APB record | `level$uns` |
+
+- In Python the result is the MuData or AnnData apb2 wrote: `var()` is `adata.var`
+- Not read yet: R's `hierarchy`, `annotation_tables`, `feature_relations` and `varm`; a `DataCatalog` reads `varm` columns by key
+
 ## Catalogs
 
 | Constructor | Answers from | Python |
 | --- | --- | --- |
-| `await DataCatalog.load(bundle, provenanceUrl, catalogs, { enforce })` | One APB Parquet result, from its provenance JSON: the rule each level was converted with; the named sets composed with `apb`, always in | `DataCatalog(result, *catalogs, enforce=None)` |
+| `new DataCatalog(bundle, result, catalogs, { enforce })` | One result, as `read_parsed_levels` returns it: the rule each level was converted with; the named sets alone, so `apb_alpha`, the fields `apb2 convert` writes, answers only when named; R's `DataCatalog$new(result, ...)` | `DataCatalog(result, *catalogs, enforce=None)` |
 | `new Catalog(bundle, software, version, catalog, { enforce })` | The packaged APB2 rule whose version pattern admits `version`; no data | `Catalog(software, version, catalog, enforce=None)` |
 
 | Member | `DataCatalog` | `Catalog` |
@@ -25,7 +44,7 @@ A bundle of another format than the package reads is refused: a newer one with "
 | `fields()` | `TableRow[]`: the long table's columns plus `present` and `constant` | same, `present` always true |
 | `description` | the first set's `purpose` and `used_by` | the set's |
 
-- A key is one of a set's keys: a kind with the qualifier values it fixes, such as `normalized_intensity` (kind `intensity`, normalization `run_setting`); [Catalogues](https://anndata-omics-bridge.github.io/apb-catalog/catalogues/) lists them per set
+- A key is one of a set's keys: a kind with the qualifier values it fixes, such as `intensity_norm_settings` (kind `intensity`, normalization `run_setting`); [Catalogues](https://anndata-omics-bridge.github.io/apb-catalog/catalogues/) lists them per set
 - Composed sets: a key routes to the sets that define it; two sets naming different fields for one key on one level throw when the catalog is built; `keys()` and `fields()` cover every set
 - A level answers only for its own entity: `peptidoform_ion` for precursors, `protein` for protein groups
 
@@ -47,7 +66,7 @@ A bundle of another format than the package reads is refused: a newer one with "
 - `qualifiers` is an object of one value per qualifier the key leaves open, such as `{ unit: 'minute' }`; `kind`, or a qualifier the key fixes, throws
 - Lookup follows cf_xarray: a key first, then the level's own name in that slot; `keys()` and `has()` know keys only
 - A prefix makes the lookup exact: a set's prefix asks that set alone, so `'c:q_value'` is the confidence set's q-value or nothing, never Sage's own `q_value` column; `'v:'` asks the level's own name alone, never the catalog; an unknown prefix, or qualifiers on a `'v:'` name, throw
-- Every key `keys()` lists reads: an app's keys, such as apb-fasta's, appear once the app has run
+- Every key `keys()` lists reads: an app's keys, such as apb-fasta's, are there once the app has run. `new DataCatalog(bundle, result, ['apb_fasta_alpha'])` on a result apb-fasta has not verified throws when it opens, naming what to run; so does `obs_annotation_alpha` on a result without a sample table
 - A key may name the primary layer and then answers `X()`; `layers` holds the other layers, as in AnnData
 - A lookup is answered at once from the provenance JSON and throws at once; only the data is a promise, and each Parquet file is fetched once
 
@@ -58,20 +77,22 @@ A bundle of another format than the package reads is refused: a newer one with "
 | a field | Exactly one catalogued field matches |
 | `null` | From `get`: the level's software version was reviewed and has no such field, or the name is neither a key nor the level's own; an absent level is not in `levels` |
 | `KeyError` | From `name` and `select` where `get` gives `null`; its `name` is `'KeyError'` |
-| `UnresolvedField` | Two fields match equally, an entry leaves a requested qualifier `unknown`, no catalogue reviewed the level's software version, or an app such as apb-fasta has not run; `resolution.status` and the message name the reason and candidates |
+| `UnresolvedField` | Two fields match equally, an entry leaves a requested qualifier `unknown`, no catalogue reviewed the level's software version, or an app has not run, in `Catalog` or in a set with vendor entries too; `resolution.status` and the message name the reason and candidates |
 | `Error` | A misspelled set or qualifier, qualifiers with a name that is no key, a qualifier the key fixes, or a version no packaged rule admits |
 
 ## Requirements and `enforce`
 
-`{ enforce: 'required' }` or `{ enforce: 'recommended' }` makes a set's requirement rows binding:
+`{ enforce: 'required' }` or `{ enforce: 'recommended' }` makes a set's requirement rows binding and checks them once, when the catalog opens: `DataCatalog` on the levels the result has, `Catalog` on the levels of the rule its version matches.
 
-| Created with | `required` absent | `recommended` absent | `optional` absent |
+| Opened with | `required` absent | `recommended` absent | `optional` absent |
 | --- | --- | --- | --- |
-| no `enforce` | `null` | `null` | `null` |
-| `enforce: 'required'` | throws `MissingRequiredField` | `null`, and a `MissingRequiredField` passed to `console.warn` | `null` |
-| `enforce: 'recommended'` | throws | throws | `null` |
+| no `enforce` | opens | opens | opens |
+| `enforce: 'required'` | throws `MissingRequiredField` | opens; one `MissingRequiredField` passed to `console.warn` | opens |
+| `enforce: 'recommended'` | throws | throws | opens |
 
-`enforce` on a catalog whose sets have no requirement rows throws.
+- One `MissingRequiredField` lists every missing field, one line each; its `missing` holds each `[resolution, row]` pair
+- A lookup does not enforce: once the catalog is open, `get` gives `null` for an absent field
+- `enforce` on a catalog whose sets have no requirement rows throws
 
 ## Tables
 

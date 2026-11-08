@@ -110,24 +110,44 @@ export function named(slot: NamedSlot, key: string, qualifiers: Record<string, s
   }
 }
 
-// What one lookup gives: the field's name, or the class of the error it throws, and whether it warned.
+// What one lookup gives: the field's name, or the UnresolvedField it throws.
 export function outcomeOf(lookup: () => string | null): Outcome {
+  try {
+    return { name: lookup() }
+  } catch (error) {
+    if (error instanceof UnresolvedField) return { error: 'UnresolvedField', status: error.resolution.status }
+    throw error
+  }
+}
+
+// What opening a catalog gives: the catalog, or the error it throws, as the recording names it, with
+// every missing field or the message; and whether it warned. A plain Error is Python's ValueError.
+export function openedOf<T>(open: () => T): { catalog: T | null; opened: Outcome } {
   const warn = console.warn
   let warned = false
   console.warn = (warning: unknown) => {
     if (warning instanceof MissingRequiredField) warned = true
     else warn(warning)
   }
+  const opened: Outcome = {}
+  let catalog: T | null = null
   try {
-    const name = lookup()
-    return warned ? { name, warning: 'MissingRequiredField' } : { name }
+    catalog = open()
   } catch (error) {
-    if (error instanceof UnresolvedField) return { error: 'UnresolvedField', status: error.resolution.status }
-    if (error instanceof MissingRequiredField) return { error: 'MissingRequiredField' }
-    throw error
+    if (error instanceof MissingRequiredField) {
+      opened.error = 'MissingRequiredField'
+      opened.missing = error.missing.map(([, row]) => [row.level, row.location, row.key, row.requirement])
+    } else if (error instanceof Error && error.constructor === Error) {
+      opened.error = 'ValueError'
+      opened.message = error.message
+    } else {
+      throw error
+    }
   } finally {
     console.warn = warn
   }
+  if (warned) opened.warning = 'MissingRequiredField'
+  return { catalog, opened }
 }
 
 export function keysOutcome(keys: () => string[]): Outcome {

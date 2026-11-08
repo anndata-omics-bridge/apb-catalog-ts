@@ -215,6 +215,14 @@ export class Provenance {
     return columnOf(await this.#column(this.#path(level, null, entry.file), name))
   }
 
+  // Every column of a level's obs or var, in the result's order, each under its name.
+  async table(levelName: string, location: 'obs' | 'var'): Promise<Map<string, Column>> {
+    const level = this.level(levelName)
+    const names = (location === 'obs' ? level.obs : level.var).columns
+    const columns = await Promise.all(names.map((name) => this.column(levelName, location, name)))
+    return new Map(names.map((name, index) => [name, columns[index] as Column]))
+  }
+
   // The row names of a level's obs or var: its key column, or its key columns joined by "|".
   axisNames(levelName: string, axis: 'obs' | 'var'): Promise<string[]> {
     const level = this.level(levelName)
