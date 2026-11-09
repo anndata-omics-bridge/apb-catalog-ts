@@ -72,15 +72,34 @@ test('a qualifier the key leaves open narrows it; one the key fixes, or kind, th
 
 test('an app\'s set opens once the app has run; a varm field is named table/column', async () => {
   await assert.rejects(
-    ion('maxquant_wide-peptidoform_ion', 'apb_fasta_alpha'),
-    /apb_fasta_alpha: apb-fasta has not run on this result; run `apb-fasta verify-peptides`/,
+    ion('maxquant_wide-peptidoform_ion', 'fasta_peptides_alpha'),
+    /fasta_peptides_alpha: apb-fasta has not run on this result; run `apb-fasta verify-peptides`/,
   )
   const verifiedResult = await read_parsed_levels(served.url(`results/${MAXQUANT}/verified.json`))
-  const catalog = new DataCatalog(bundle, verifiedResult, ['apb_fasta_alpha'])
+  const catalog = new DataCatalog(bundle, verifiedResult, ['fasta_peptides_alpha'])
   const verified = catalog.levels.get('peptidoform_ion')
   assert.ok(verified !== undefined)
   assert.equal(verified.var.name('peptide_in_fasta'), 'fasta_validation/peptide_in_fasta')
   assert.ok(verified.var.has('peptide_in_fasta'))
+})
+
+test('answering_sets lists the sets a result opens, one apb-fasta set per command', async () => {
+  const plain = await read_parsed_levels(served.url(`results/${MAXQUANT}/manifest.json`))
+  const listed = DataCatalog.answering_sets(bundle, plain)
+  assert.ok(listed.includes('abundance_alpha'))
+  for (const name of ['fasta_peptides_alpha', 'fasta_proteins_alpha', 'obs_annotation_alpha']) {
+    assert.ok(!listed.includes(name), name)
+  }
+  const verified = await read_parsed_levels(served.url(`results/${MAXQUANT}/verified.json`))
+  const opened = DataCatalog.answering_sets(bundle, verified)
+  assert.ok(opened.includes('fasta_peptides_alpha'))
+  assert.ok(!opened.includes('fasta_proteins_alpha'))
+  for (const name of opened) new DataCatalog(bundle, verified, [name])
+  const annotated = await read_parsed_levels(served.url('results/edge-fasta-proteins.parquet/manifest.json'))
+  assert.ok(DataCatalog.answering_sets(bundle, annotated).includes('fasta_proteins_alpha'))
+  const protein = new DataCatalog(bundle, annotated, ['fasta_proteins_alpha']).levels.get('protein')
+  assert.ok(protein !== undefined)
+  assert.equal(protein.var.name('fasta_gene_names'), 'fasta/fasta_gene_names')
 })
 
 test('select reads every column a key names, where get throws because there are several', async () => {

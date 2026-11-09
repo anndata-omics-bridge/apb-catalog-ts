@@ -43,6 +43,7 @@ A bundle of another format than the package reads is refused: a newer one with "
 | `levels` | `ReadonlyMap<string, Level>`: one result level per name, with AnnData's slots | `ReadonlyMap<string, LevelNames>`: one rule level, the same slots holding names |
 | `fields()` | `TableRow[]`: the long table's columns plus `present` and `constant` | same, `present` always true |
 | `description` | the first set's `purpose` and `used_by` | the set's |
+| `DataCatalog.answering_sets(bundle, result)` | `string[]`: the sets `new DataCatalog(bundle, result, [name])` opens, every set but one whose app has not run on the result or whose annotation it does not record; static, never throws; Python's `DataCatalog.answering_sets(result)` | — |
 
 - A key is one of a set's keys: a kind with the qualifier values it fixes, such as `intensity_norm_settings` (kind `intensity`, normalization `run_setting`); [Catalogues](https://anndata-omics-bridge.github.io/apb-catalog/catalogues/) lists them per set
 - Composed sets: a key routes to the sets that define it; two sets naming different fields for one key on one level throw when the catalog is built; `keys()` and `fields()` cover every set
@@ -66,7 +67,7 @@ A bundle of another format than the package reads is refused: a newer one with "
 - `qualifiers` is an object of one value per qualifier the key leaves open, such as `{ unit: 'minute' }`; `kind`, or a qualifier the key fixes, throws
 - Lookup follows cf_xarray: a key first, then the level's own name in that slot; `keys()` and `has()` know keys only
 - A prefix makes the lookup exact: a set's prefix asks that set alone, so `'c:q_value'` is the confidence set's q-value or nothing, never Sage's own `q_value` column; `'v:'` asks the level's own name alone, never the catalog; an unknown prefix, or qualifiers on a `'v:'` name, throw
-- Every key `keys()` lists reads: an app's keys, such as apb-fasta's, are there once the app has run. `new DataCatalog(bundle, result, ['apb_fasta_alpha'])` on a result apb-fasta has not verified throws when it opens, naming what to run; so does `obs_annotation_alpha` on a result without a sample table
+- Every key `keys()` lists reads: an app's keys, such as apb-fasta's, are there once the app has run. `new DataCatalog(bundle, result, ['fasta_peptides_alpha'])` on a result apb-fasta has not verified throws when it opens, naming what to run; so do `fasta_proteins_alpha` before `apb-fasta merge-annotations` and `obs_annotation_alpha` on a result without a sample table. `DataCatalog.answering_sets(bundle, result)` lists the sets that open
 - A key may name the primary layer and then answers `X()`; `layers` holds the other layers, as in AnnData
 - A lookup is answered at once from the provenance JSON and throws at once; only the data is a promise, and each Parquet file is fetched once
 

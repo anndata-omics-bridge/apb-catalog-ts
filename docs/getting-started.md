@@ -27,8 +27,8 @@ const bundle = await Bundle.load('catalog/apb-catalog-bundle/manifest.json')
 bundle.version                       // '0.1.4'
 catalogues(bundle).map((row) => [row.catalogue, row.entries])
 // [['abundance_alpha', 45], ['confidence_alpha', 26], ['proteobench_entrapment_alpha', 7],
-//  ['apb_alpha', 181], ['obs_annotation_alpha', 7], ['apb_fasta_alpha', 80],
-//  ['chromatography_alpha', 58]]
+//  ['apb_alpha', 181], ['obs_annotation_alpha', 7], ['fasta_peptides_alpha', 28],
+//  ['fasta_proteins_alpha', 4], ['chromatography_alpha', 58]]
 ```
 
 ## Names without data

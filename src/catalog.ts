@@ -2,7 +2,7 @@
 
 import type { Bundle } from './bundle.js'
 import { MissingRequiredField, UnresolvedField } from './conditions.js'
-import { sortC, unique } from './json.js'
+import { sortC, unique, type JsonObject } from './json.js'
 import { Level, LevelNames, type Location, type Lookup, type Qualifiers } from './levels.js'
 import { provenanceOf, type ParsedLevels } from './parsed_levels.js'
 import type { Provenance, ProvenanceLevel } from './provenance.js'
@@ -29,6 +29,7 @@ import {
   pendingReason,
   producerRan,
   referenceKey,
+  setNames,
   type Accepted,
   type AnnotationCatalogue,
   type CatalogueSet,
@@ -361,6 +362,13 @@ export class DataCatalog {
     this.levels = new Map([...provenance.levels.keys()].map((name) => [name, new Level(name, provenance, lookup)]))
   }
 
+  // The sets `new DataCatalog(bundle, result, [name])` opens: every set the bundle holds but one
+  // whose app has not run on the result or whose annotation it does not record. Nothing throws.
+  static answering_sets(bundle: Bundle, result: ParsedLevels): string[] {
+    const metadata = provenanceOf(result).metadata
+    return setNames(bundle).filter((name) => answers(catalogueSet(bundle, name), metadata))
+  }
+
   // What the first catalogue set named holds and who uses it.
   get description(): { purpose: string; used_by: string[] } {
     return this.#first().set.description
@@ -428,8 +436,8 @@ export class DataCatalog {
 // One set bound to every level of a result.
 function dataLookups(bundle: Bundle, provenance: Provenance, name: string): Lookups {
   const set = catalogueSet(bundle, name)
+  checkAnswers(name, set, provenance.metadata)
   const annotations = set.annotations.filter((annotation) => annotationApplies(annotation, provenance.metadata))
-  checkAnswers(name, set, provenance, annotations)
   const views = new Map<string, LevelView>()
   for (const [levelName, level] of provenance.levels) {
     const version = level.ruleVersion()
@@ -446,11 +454,20 @@ function dataLookups(bundle: Bundle, provenance: Provenance, name: string): Look
   return new Lookups(name, set, views)
 }
 
-// A set without vendor catalogues needs a source the result answers from: an app that has run or an
-// annotation convention the result records. Throws, saying what to run, when it can answer nothing.
-function checkAnswers(name: string, set: CatalogueSet, provenance: Provenance, annotations: AnnotationCatalogue[]): void {
-  const ran = set.producers.some((producer) => producerRan(producer, provenance.metadata))
-  if (set.needsReview || annotations.length > 0 || ran) return
+// Whether a set can answer on a result: it has vendor catalogues, one of its apps has run, or the
+// result records one of its annotation conventions.
+function answers(set: CatalogueSet, metadata: JsonObject): boolean {
+  return (
+    set.needsReview ||
+    set.annotations.some((annotation) => annotationApplies(annotation, metadata)) ||
+    set.producers.some((producer) => producerRan(producer, metadata))
+  )
+}
+
+// A set needs a source the result answers from, as `answers` decides. Throws, saying what to run,
+// when it can answer nothing.
+function checkAnswers(name: string, set: CatalogueSet, metadata: JsonObject): void {
+  if (answers(set, metadata)) return
   const reasons = set.producers.map((producer) => pendingReason(producer))
   if (set.annotations.length > 0) {
     const conventions = sortC(set.annotations.map((found) => found.convention)).join(', ')
