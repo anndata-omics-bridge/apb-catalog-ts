@@ -17,7 +17,7 @@ apb-catalog's API in TypeScript for the web apps, published as `@anndata-omics-b
 
 As apb-export-ui's `web/` and APB Studio's `viewer/`: TypeScript 7, strict; tests with `tsx --test`; exact pinned versions; no semicolons, single quotes.
 
-- Python's names and classes: `Catalog`, `DataCatalog`, `levels` with the slots `layers`, `var` and `obs`, `catalogues`, `rule_coverage`, `catalogue_table`; keyword arguments become an options object, `**qualifiers` a qualifiers object, and `[...]` becomes `get`
+- Python's names and classes: `Catalog`, `DataCatalog`, `levels` with the slots `layers`, `var` and `obs`, `sets`, `rule_coverage`, `catalog_table`; keyword arguments become an options object, `**qualifiers` a qualifiers object, and `[...]` becomes `get`
 - No browser-only or Node-only API in `src/`: it runs in both
 
 ## Commands

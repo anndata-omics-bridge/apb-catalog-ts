@@ -20,25 +20,25 @@ import { ruleLevels, rulesMatching } from './rules.js'
 import {
   annotationApplies,
   boundEntry,
-  catalogueSet,
   checkPredicate,
   entriesFor,
   entriesOn,
   entrySource,
   keyAccepted,
+  loadSet,
   pendingReason,
   producerRan,
   referenceKey,
   setNames,
   type Accepted,
-  type AnnotationCatalogue,
-  type CatalogueSet,
+  type AnnotationEntries,
   type Entry,
   type EntryReference,
-  type ProducerCatalogue,
+  type LoadedSet,
+  type ProducerEntries,
   type RequirementRow,
 } from './source.js'
-import { entryRow, records, type TableRow } from './table.js'
+import { KEY_COLUMNS, entryRow, records, type TableRow } from './table.js'
 
 export type Enforce = 'required' | 'recommended'
 
@@ -61,19 +61,19 @@ function bindEntry(entry: Entry, obsColumns: string[]): Entry[] {
 interface LevelInputs {
   retained: Set<string>
   obsColumns: string[]
-  ran: (producer: ProducerCatalogue) => boolean
-  annotations: AnnotationCatalogue[]
+  ran: (producer: ProducerEntries) => boolean
+  annotations: AnnotationEntries[]
 }
 
 // Bind one level to its set: the reviewed vendor entries, then the apps' and annotations'. Only
 // entries whose field the level holds answer; an app that has not run leaves its entries pending. A
-// set with vendor catalogues answers only for a reviewed software version.
+// set with vendor entries answers only for a reviewed software version.
 function levelView(
   name: string,
   software: string | null,
   pattern: string | null,
   ruleLevel: string | null,
-  set: CatalogueSet,
+  set: LoadedSet,
   inputs: LevelInputs,
 ): LevelView {
   if (software === null || pattern === null || ruleLevel === null) {
@@ -83,14 +83,9 @@ function levelView(
   const reviewed = set.reviewed(software, pattern, ruleLevel)
   if (set.needsReview) {
     if (reviewed === null) {
-      return new UnreviewedLevel(
-        name,
-        software,
-        pattern,
-        `no source catalogue reviewed ${software} ${pattern} ${ruleLevel}`,
-      )
+      return new UnreviewedLevel(name, software, pattern, `the set reviews no entries for ${software} ${pattern} ${ruleLevel}`)
     }
-    entries = heldEntries(entriesFor(reviewed.catalogue, reviewed.variant), inputs.retained)
+    entries = heldEntries(entriesFor(reviewed.vendor, reviewed.variant), inputs.retained)
   }
   const produced = producerEntries(set.producers, ruleLevel, inputs)
   const annotated = inputs.annotations.flatMap((annotation) =>
@@ -106,13 +101,13 @@ function heldEntries(entries: Entry[], retained: Set<string>): Entry[] {
   return entries.filter((entry) => retained.has(referenceKey(entry.reference)))
 }
 
-function boundEntries(source: ProducerCatalogue | AnnotationCatalogue, ruleLevel: string, obsColumns: string[]): Entry[] {
+function boundEntries(source: ProducerEntries | AnnotationEntries, ruleLevel: string, obsColumns: string[]): Entry[] {
   return entriesOn(source, ruleLevel).flatMap((entry) => bindEntry(entry, obsColumns))
 }
 
-// Every field the set's entries name on one level: without data, the catalogue says what a level
+// Every field the set's entries name on one level: without data, the catalog says what a level
 // holds.
-function catalogued(set: CatalogueSet, level: string): Set<string> {
+function cataloged(set: LoadedSet, level: string): Set<string> {
   return new Set(
     set
       .sources()
@@ -124,7 +119,7 @@ function catalogued(set: CatalogueSet, level: string): Set<string> {
 
 // The apps' entries the level holds, and the entries of apps that have not run.
 function producerEntries(
-  producers: ProducerCatalogue[],
+  producers: ProducerEntries[],
   ruleLevel: string,
   inputs: LevelInputs,
 ): { entries: Entry[]; pending: Pending[] } {
@@ -155,7 +150,7 @@ function enforceSets(sets: Lookups[], enforce: Enforce | null): void {
   if (enforce === null) return
   const binding = sets.filter((lookups) => lookups.set.requirements.length > 0)
   if (binding.length === 0) {
-    throw new Error(`catalogues ${sets.map((lookups) => lookups.name).join(', ')} set no requirements, so nothing to enforce`)
+    throw new Error(`the sets ${sets.map((lookups) => lookups.name).join(', ')} set no requirements, so nothing to enforce`)
   }
   const missing = binding.flatMap((lookups) => lookups.missing())
   const raising = missing.filter(([, row]) => enforce === 'recommended' || row.requirement === 'required')
@@ -164,11 +159,12 @@ function enforceSets(sets: Lookups[], enforce: Enforce | null): void {
   if (raising.length > 0) throw new MissingRequiredField(raising)
 }
 
-// The requests, answers and rows both catalogues share for one set.
+// The requests, answers and rows both catalogs share for one set.
 class Lookups {
   constructor(
+    readonly bundle: Bundle,
     readonly name: string,
-    readonly set: CatalogueSet,
+    readonly set: LoadedSet,
     readonly views: Map<string, LevelView>,
   ) {}
 
@@ -195,7 +191,7 @@ class Lookups {
   }
 
   // Every required or recommended field a bound level lacks, with its requirement set; a field the
-  // catalogue cannot decide is not missing.
+  // catalog cannot decide is not missing.
   missing(): [Resolution, RequirementRow][] {
     const found: [Resolution, RequirementRow][] = []
     for (const row of this.set.requirements) {
@@ -251,7 +247,9 @@ class Lookups {
   }
 
   rows(view: LevelView, entries: Entry[]): TableRow[] {
-    return entries.map((entry) => entryRow(this.name, this.set, entrySource(entry), view.softwareVersionPattern, entry))
+    return entries.map((entry) =>
+      entryRow(this.bundle, this.name, this.set, entrySource(entry), view.softwareVersionPattern, entry),
+    )
   }
 }
 
@@ -259,12 +257,15 @@ function present(rows: TableRow[]): TableRow[] {
   return rows.map((row) => ({ ...row, present: true, constant: null }))
 }
 
-// Rows with every column any of them has, in the order the columns first appear.
+// The rows in catalog_table's column order, then `present` and `constant`, however many sets and
+// qualifiers they come from.
 function fieldsFrame(rows: TableRow[]): TableRow[] {
-  return records(rows, unique(rows.flatMap((row) => Object.keys(row))))
+  const qualifiers = unique(rows.flatMap((row) => Object.keys(row))).filter((column) => column.startsWith('qualifier.'))
+  const columns = [...KEY_COLUMNS, 'key', 'kind', ...qualifiers, 'requirement', 'entry_id', 'present', 'constant']
+  return records(rows, columns)
 }
 
-// Which column one software version reports for each meaning, from the catalogue alone, without
+// Which column one software version reports for each meaning, from the catalog alone, without
 // data. `levels.get('peptidoform_ion')?.layers.get('intensity')` is 'Precursor_Quantity' for DIA-NN
 // 2.6.0 in abundance: the slots of DataCatalog's levels, holding names. The rule levels whose
 // version pattern admits the version give the levels; the set's entries for that pattern give each
@@ -274,32 +275,38 @@ export class Catalog {
   readonly levels: ReadonlyMap<string, LevelNames>
   readonly #lookups: Lookups
 
-  constructor(bundle: Bundle, software: string, version: string, catalog: string, options: CatalogOptions = {}) {
+  constructor(
+    bundle: Bundle,
+    software: string,
+    software_version: string,
+    set_name: string,
+    options: CatalogOptions = {},
+  ) {
     const enforce = options.enforce ?? null
     checkEnforce(enforce)
-    const set = catalogueSet(bundle, catalog)
-    const matched = rulesMatching(bundle, software, version)
+    const set = loadSet(bundle, set_name)
+    const matched = rulesMatching(bundle, software, software_version)
     if (matched.length === 0) {
       const known = unique(
         ruleLevels(bundle)
           .filter((found) => found.software_name.toLowerCase() === software.toLowerCase())
           .map((found) => found.software_version_pattern),
       )
-      throw new Error(`no packaged ${software} rule admits version '${version}'; patterns: ${sortC(known).join(', ')}`)
+      throw new Error(`no packaged ${software} rule admits version '${software_version}'; patterns: ${sortC(known).join(', ')}`)
     }
     const views = new Map<string, LevelView>()
     for (const found of matched) {
       views.set(
         found.level,
         levelView(found.level, found.software_name, found.software_version_pattern, found.level, set, {
-          retained: catalogued(set, found.level),
+          retained: cataloged(set, found.level),
           obsColumns: [],
           ran: (producer) => producer.requires.length === 0,
           annotations: [],
         }),
       )
     }
-    const lookups = new Lookups(catalog, set, views)
+    const lookups = new Lookups(bundle, set_name, set, views)
     enforceSets([lookups], enforce)
     const lookup: Lookup = {
       field: (level, location, key, qualifiers) => lookups.find(level, location, key, qualifiers),
@@ -312,12 +319,13 @@ export class Catalog {
     this.levels = new Map([...views.keys()].map((name) => [name, new LevelNames(name, lookup)]))
   }
 
-  // What this catalogue set holds and who uses it.
+  // What this set holds and who uses it.
   get description(): { purpose: string; used_by: string[] } {
     return this.#lookups.set.description
   }
 
-  // Every catalogued field the rule declares, one row per field, as catalogue_table shows them.
+  // Every cataloged field the rule declares, one row per field, as catalog_table shows them, with
+  // `present` true for each.
   fields(): TableRow[] {
     const lookups = this.#lookups
     return fieldsFrame([...lookups.views.values()].flatMap((view) => present(lookups.rows(view, view.entries))))
@@ -342,12 +350,12 @@ export class DataCatalog {
   readonly #sets: Map<string, Lookups>
   readonly #known: Set<string>
 
-  // Bind the catalogue sets to the levels of a result read_parsed_levels returned.
-  constructor(bundle: Bundle, result: ParsedLevels, catalogs: string[], options: CatalogOptions = {}) {
+  // Bind the sets to the levels of a result read_parsed_levels returned.
+  constructor(bundle: Bundle, result: ParsedLevels, sets: string[], options: CatalogOptions = {}) {
     const provenance = provenanceOf(result)
     const enforce = options.enforce ?? null
     checkEnforce(enforce)
-    this.#sets = new Map(unique(catalogs).map((name) => [name, dataLookups(bundle, provenance, name)]))
+    this.#sets = new Map(unique(sets).map((name) => [name, dataLookups(bundle, provenance, name)]))
     checkSharedKeys(this.#sets)
     this.#known = new Set([...this.#sets.values()].flatMap((lookups) => lookups.set.keys.map((key) => key.key)))
     enforceSets([...this.#sets.values()], enforce)
@@ -366,16 +374,16 @@ export class DataCatalog {
   // whose app has not run on the result or whose annotation it does not record. Nothing throws.
   static answering_sets(bundle: Bundle, result: ParsedLevels): string[] {
     const metadata = provenanceOf(result).metadata
-    return setNames(bundle).filter((name) => answers(catalogueSet(bundle, name), metadata))
+    return setNames(bundle).filter((name) => answers(loadSet(bundle, name), metadata))
   }
 
-  // What the first catalogue set named holds and who uses it.
+  // What the first set named holds and who uses it.
   get description(): { purpose: string; used_by: string[] } {
     return this.#first().set.description
   }
 
-  // Every catalogued field of the result in every composed set, one row per field, as
-  // catalogue_table shows them, with `present` and, for a field apb2 left out because it held one
+  // Every cataloged field of the result in every composed set, one row per field, as
+  // catalog_table shows them, with `present` and, for a field apb2 left out because it held one
   // value, that `constant`.
   fields(): TableRow[] {
     const rows = [...this.#sets.values()].flatMap((lookups) =>
@@ -391,7 +399,7 @@ export class DataCatalog {
   // The first set named; throws when no set was named.
   #first(): Lookups {
     const first = this.#sets.values().next()
-    if (first.done === true) throw new Error('no catalogue set named')
+    if (first.done === true) throw new Error('no set named')
     return first.value
   }
 
@@ -435,7 +443,7 @@ export class DataCatalog {
 
 // One set bound to every level of a result.
 function dataLookups(bundle: Bundle, provenance: Provenance, name: string): Lookups {
-  const set = catalogueSet(bundle, name)
+  const set = loadSet(bundle, name)
   checkAnswers(name, set, provenance.metadata)
   const annotations = set.annotations.filter((annotation) => annotationApplies(annotation, provenance.metadata))
   const views = new Map<string, LevelView>()
@@ -451,12 +459,12 @@ function dataLookups(bundle: Bundle, provenance: Provenance, name: string): Look
       }),
     )
   }
-  return new Lookups(name, set, views)
+  return new Lookups(bundle, name, set, views)
 }
 
-// Whether a set can answer on a result: it has vendor catalogues, one of its apps has run, or the
+// Whether a set can answer on a result: it has vendor entries, one of its apps has run, or the
 // result records one of its annotation conventions.
-function answers(set: CatalogueSet, metadata: JsonObject): boolean {
+function answers(set: LoadedSet, metadata: JsonObject): boolean {
   return (
     set.needsReview ||
     set.annotations.some((annotation) => annotationApplies(annotation, metadata)) ||
@@ -466,7 +474,7 @@ function answers(set: CatalogueSet, metadata: JsonObject): boolean {
 
 // A set needs a source the result answers from, as `answers` decides. Throws, saying what to run,
 // when it can answer nothing.
-function checkAnswers(name: string, set: CatalogueSet, metadata: JsonObject): void {
+function checkAnswers(name: string, set: LoadedSet, metadata: JsonObject): void {
   if (answers(set, metadata)) return
   const reasons = set.producers.map((producer) => pendingReason(producer))
   if (set.annotations.length > 0) {
@@ -511,7 +519,7 @@ function levelFields(lookups: Lookups, view: LevelView, level: ProvenanceLevel):
   if (!(view instanceof ReviewedLevel)) return rows
   const held = new Set(view.entries.map((entry) => entry.entry_id))
   const leftOut = level.leftOut()
-  const absent = entriesFor(view.rule.catalogue, view.rule.variant).filter((entry) => !held.has(entry.entry_id))
+  const absent = entriesFor(view.rule.vendor, view.rule.variant).filter((entry) => !held.has(entry.entry_id))
   const absentRows = lookups.rows(view, absent).map((row, index) => ({
     ...row,
     present: false,

@@ -1,11 +1,11 @@
-// The bundle apb-catalog releases: rules and catalogue tables. The app serves it with the data; a
+// The bundle apb-catalog releases: rules and catalog tables. The app serves it with the data; a
 // Bundle fetches all of it once, so every lookup afterwards answers without waiting.
 
 import { parseCsv, type Table } from './csv.js'
 import { isObject, strings, type Json, type JsonObject } from './json.js'
 
 // The bundle format this package reads.
-export const BUNDLE_FORMAT = 4
+export const BUNDLE_FORMAT = 5
 
 // A URL as given, or relative to the page.
 export function absoluteUrl(url: string | URL): URL {

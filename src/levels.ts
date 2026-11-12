@@ -71,7 +71,7 @@ export class Slot<Value> {
 
   // The field a key names, narrowed by further qualifiers, else the level's own field of that name;
   // null when it is neither. Throws UnresolvedField when the key names several fields or one the
-  // catalogue cannot decide, and an Error for qualifiers with a name that is no key or that the key
+  // catalog cannot decide, and an Error for qualifiers with a name that is no key or that the key
   // fixes, qualifiers on a 'v:' name, a prefix of no composed set, or a key its set lacks.
   get(key: string, qualifiers: Qualifiers = {}): Value {
     return this.read(this.reference(key, qualifiers))
@@ -155,7 +155,7 @@ export class Columns<Value, Frame> extends Slot<Value> {
   }
 
   // Every field the keys name, in order. Throws KeyError for a name that is neither a key the level
-  // answers nor one of its own, and UnresolvedField for a field the catalogue cannot decide.
+  // answers nor one of its own, and UnresolvedField for a field the catalog cannot decide.
   select(keys: string[]): Frame {
     const found = new Map<string, EntryReference>()
     for (const key of keys) {

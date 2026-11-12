@@ -1,4 +1,4 @@
-// CSV as apb-catalog writes its catalogue tables (RFC 4180): a header row, comma-separated
+// CSV as apb-catalog writes its catalog tables (RFC 4180): a header row, comma-separated
 // fields, quoted with '"' when they hold a comma, a quote or a line break, quotes doubled inside.
 
 export type Row = Record<string, string>

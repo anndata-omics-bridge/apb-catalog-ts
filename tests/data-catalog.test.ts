@@ -20,10 +20,10 @@ after(() => served.close())
 test('DataCatalog answers every test-bundle case as apb-catalog does', async (context) => {
   const mismatches = new Mismatches()
   for (const found of readCases('data_catalog.json') as unknown as DataCatalogCase[]) {
-    const label = `${found.result} ${found.catalogue} ${found.enforce ?? ''}`
+    const label = `${found.result} ${found.set} ${found.enforce ?? ''}`
     const result = await read_parsed_levels(served.url(`results/${found.result}.parquet/manifest.json`))
     const options = { enforce: found.enforce }
-    const { catalog, opened } = openedOf(() => new DataCatalog(bundle, result, [found.catalogue], options))
+    const { catalog, opened } = openedOf(() => new DataCatalog(bundle, result, [found.set], options))
     const recorded = Object.fromEntries(
       (['error', 'missing', 'message', 'warning'] as const).flatMap((name) =>
         found[name] === undefined ? [] : [[name, found[name]]],

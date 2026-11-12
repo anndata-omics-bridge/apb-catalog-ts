@@ -8,8 +8,8 @@ export function addressKey(location: string, table: string | null, name: string)
   return `${location}\x1f${table ?? ''}\x1f${name}`
 }
 
-// The fields of a CPE-style entry id, <source>/<version>/<level>/<attribute>/<key>/<column>: a
-// version of `*` is every version; a key or column of `-` is one the attribute lacks.
+// The fields of a CPE-style entry id, <source>/<version>/<level>/<slot>/<layer or table>/<column>:
+// a version of `*` is every version; a layer or table, or a column, of `-` is one the slot lacks.
 export interface EntryAddress {
   source: string
   version: string
@@ -63,7 +63,7 @@ const COLUMNS = ['software', 'version', 'software_version_pattern']
 // the rule's version pattern, which a converted result stores.
 export function softwareVersions(bundle: Bundle): SoftwareVersion[] {
   return bundle.memo('versions', () => {
-    const table = bundle.csv('catalogues', 'versions.csv')
+    const table = bundle.csv('data', 'versions.csv')
     if (table.columns.join(',') !== COLUMNS.join(',')) {
       throw new Error(`versions.csv has the columns ${table.columns.join(', ')}, not ${COLUMNS.join(', ')}`)
     }
@@ -79,7 +79,7 @@ export function softwareVersions(bundle: Bundle): SoftwareVersion[] {
 // version's levels in the order the entries first name them.
 export function ruleLevels(bundle: Bundle): RuleLevel[] {
   return bundle.memo('rule_levels', () => {
-    const entries = bundle.csv('catalogues', 'catalog.csv').rows.map((row) => entryAddress(`${row.software}/${row.location}/${row.name}`))
+    const entries = bundle.csv('data', 'catalog.csv').rows.map((row) => entryAddress(`${row.source}/${row.location}/${row.name}`))
     const found: RuleLevel[] = []
     for (const version of softwareVersions(bundle)) {
       const named = entries.filter((address) => holdsFor(address, version))

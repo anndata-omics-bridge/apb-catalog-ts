@@ -18,9 +18,9 @@ export interface KeysCase {
 }
 
 export interface CatalogCase {
-  catalogue: string
+  set: string
   software: string
-  version: string
+  software_version: string
   error?: string
   requests?: RequestCase[]
   keys?: KeysCase[]
@@ -29,7 +29,7 @@ export interface CatalogCase {
 
 export interface DataCatalogCase {
   result: string
-  catalogue: string
+  set: string
   enforce: 'required' | 'recommended' | null
   // What opening the catalog raised or warned: the error's class with every missing field, as
   // [level, location, key, requirement], or its message.

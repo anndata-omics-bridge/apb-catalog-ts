@@ -1,49 +1,34 @@
-// Which catalogued fields every rule supplies, and whether each level meets its set; apb_catalog.coverage.
+// Which cataloged fields every rule supplies, and whether each level meets its set; apb_catalog.coverage.
 
 import type { Bundle } from './bundle.js'
-import { sortC } from './json.js'
 import { ruleLevels, versionLabel } from './rules.js'
 import {
-  catalogueSet,
   entriesFor,
   entriesOn,
+  loadSet,
   rowDescribes,
   setNames,
-  type CatalogueSet,
   type Entry,
-  type ProducerCatalogue,
+  type LoadedSet,
+  type ProducerEntries,
   type RequirementRow,
   type Variant,
 } from './source.js'
-import { records, type TableRow } from './table.js'
+import { qualifierNames, records, type TableRow } from './table.js'
 
-const COVERAGE_COLUMNS = [
-  'software',
-  'version',
-  'software_version_pattern',
-  'level',
-  'key',
-  'kind',
-  'qualifiers',
-  'origin',
-  'producer',
-  'requirement',
-  'location',
-  'table',
-  'column',
-  'needs',
-  'verdict',
-]
+// The columns before the set's `qualifier.<name>` columns; `producer`, `requirement`, `needs` and
+// `verdict` follow.
+const COVERAGE_COLUMNS = ['software', 'version', 'software_version_pattern', 'level', 'slot', 'table', 'name', 'key', 'kind']
 
 const SEVERITY: Record<string, string> = { required: 'fail', recommended: 'warn', optional: 'pass' }
 
-// Every catalogue set of the bundle with its prefix, its purpose, its users and its number of
-// entries; the prefix asks the set alone, as 'c:q_value'.
-export function catalogues(bundle: Bundle): TableRow[] {
+// Every set of the bundle with its prefix, its purpose, its users and its number of entries; the
+// prefix asks the set alone, as 'c:q_value'.
+export function sets(bundle: Bundle): TableRow[] {
   const rows = setNames(bundle).map((name) => {
-    const set = catalogueSet(bundle, name)
+    const set = loadSet(bundle, name)
     return {
-      catalogue: name,
+      set: name,
       prefix: set.vocabulary.prefix,
       purpose: set.description.purpose,
       used_by: [...set.description.used_by],
@@ -51,18 +36,22 @@ export function catalogues(bundle: Bundle): TableRow[] {
       entries: set.sources().reduce((count, source) => count + source.entries.length, 0),
     }
   })
-  return records(rows, ['catalogue', 'prefix', 'purpose', 'used_by', 'has_requirements', 'entries'])
+  return records(rows, ['set', 'prefix', 'purpose', 'used_by', 'has_requirements', 'entries'])
 }
 
-// Check every rule against one catalogue set: one row per catalogued or required field of each rule
-// level the set reviews; a set without vendor catalogues is checked against every level the bundle's
-// entries name for each version of versions.csv. A set with requirements judges each level: `fail`
-// when a required field is unsupported, `warn` when a recommended one is, `pass` otherwise; an
-// unsupported optional field is listed but passes.
-export function rule_coverage(bundle: Bundle, catalogue: string): TableRow[] {
-  const set = catalogueSet(bundle, catalogue)
+// Check every rule against one set: one row per cataloged or required field of each rule level the
+// set reviews; a set without vendor entries is checked against every level the bundle's entries
+// name for each version of versions.csv. Columns: software (the quantification software of the
+// rule), version (the label), software_version_pattern, level, slot, table (the varm table, else
+// null), name (the field's name, null when unsupported), key, kind, one `qualifier.<name>` column
+// per qualifier of the set, as in catalog_table, producer (the app, null for the quantification
+// software's fields), requirement, needs (what to run before the field exists) and verdict. A set
+// with requirements judges each level: `fail` when a required field is unsupported, `warn` when a
+// recommended one is, `pass` otherwise; an unsupported optional field is listed but passes.
+export function rule_coverage(bundle: Bundle, set_name: string): TableRow[] {
+  const set = loadSet(bundle, set_name)
   const rows: TableRow[] = []
-  for (const vendor of set.catalogues) {
+  for (const vendor of set.vendors) {
     for (const variant of vendor.variants) {
       rows.push(...variantRows(bundle, set, vendor.software_name, variant, entriesFor(vendor, variant)))
     }
@@ -73,17 +62,25 @@ export function rule_coverage(bundle: Bundle, catalogue: string): TableRow[] {
       rows.push(...variantRows(bundle, set, found.software_name, variant, []))
     }
   }
-  return records(rows, COVERAGE_COLUMNS)
+  const columns = [
+    ...COVERAGE_COLUMNS,
+    ...qualifierNames(set).map((name) => `qualifier.${name}`),
+    'producer',
+    'requirement',
+    'needs',
+    'verdict',
+  ]
+  return records(rows, columns)
 }
 
 interface Found {
   entry: Entry
-  producer: ProducerCatalogue | null
+  producer: ProducerEntries | null
 }
 
 function variantRows(
   bundle: Bundle,
-  set: CatalogueSet,
+  set: LoadedSet,
   software: string,
   variant: Variant,
   vendorEntries: Entry[],
@@ -104,7 +101,7 @@ function variantRows(
   }
   const rows: TableRow[] = found.map((item) => ({
     ...base,
-    ...coverageField(item.entry, item.producer),
+    ...coverageField(set, item.entry, item.producer),
     requirement: rowRequirement(required, item.entry),
   }))
   for (const row of missing) {
@@ -113,8 +110,8 @@ function variantRows(
       ...base,
       key: row.key,
       kind: key.kind,
-      qualifiers: qualifierPairs(key.fixed),
-      location: row.location,
+      ...qualifierColumns(set, key.fixed),
+      slot: row.location,
       requirement: row.requirement,
     })
   }
@@ -122,7 +119,7 @@ function variantRows(
 }
 
 // The apps' fields on a rule level: every entry of an app counts, with what to run.
-function producerFields(producers: ProducerCatalogue[], variant: Variant): Found[] {
+function producerFields(producers: ProducerEntries[], variant: Variant): Found[] {
   return producers.flatMap((producer) => entriesOn(producer, variant.level).map((entry) => ({ entry, producer })))
 }
 
@@ -142,9 +139,9 @@ function rowRequirement(required: RequirementRow[], entry: Entry): string | null
   return required.find((row) => rowDescribes(row, entry))?.requirement ?? null
 }
 
-function qualifierPairs(qualifiers: Record<string, string>): string | null {
-  const names = sortC(Object.keys(qualifiers))
-  return names.length === 0 ? null : names.map((name) => `${name}=${qualifiers[name]}`).join(';')
+// One `qualifier.<name>` column per qualifier of the set, null where no value is given.
+function qualifierColumns(set: LoadedSet, values: Record<string, string>): TableRow {
+  return Object.fromEntries(qualifierNames(set).map((name) => [`qualifier.${name}`, values[name] ?? null]))
 }
 
 function coverageVerdict(requirements: string[]): string {
@@ -153,21 +150,16 @@ function coverageVerdict(requirements: string[]): string {
   return severities.includes('warn') ? 'warn' : 'pass'
 }
 
-function coverageField(entry: Entry, producer: ProducerCatalogue | null): TableRow {
+function coverageField(set: LoadedSet, entry: Entry, producer: ProducerEntries | null): TableRow {
   const reference = entry.reference
-  const others: Record<string, string> = {}
-  for (const [name, value] of Object.entries(entry.qualifiers)) {
-    if (name !== 'origin') others[name] = value
-  }
   return {
+    slot: reference.location,
+    table: reference.table,
+    name: reference.name,
     key: entry.key,
     kind: entry.kind,
-    qualifiers: qualifierPairs(others),
-    origin: entry.qualifiers.origin ?? null,
+    ...qualifierColumns(set, entry.qualifiers),
     producer: producer === null ? null : producer.producer,
-    location: reference.location,
-    table: reference.table,
-    column: reference.name,
     needs: producer === null ? null : producer.instruction,
   }
 }

@@ -51,7 +51,7 @@ export interface Variant {
   software_version_pattern: string
 }
 
-export interface VendorCatalogue {
+export interface VendorEntries {
   type: 'vendor'
   label: string
   software_name: string
@@ -59,7 +59,7 @@ export interface VendorCatalogue {
   entries: Entry[]
 }
 
-export interface ProducerCatalogue {
+export interface ProducerEntries {
   type: 'producer'
   label: string
   producer: string
@@ -68,14 +68,14 @@ export interface ProducerCatalogue {
   entries: Entry[]
 }
 
-export interface AnnotationCatalogue {
+export interface AnnotationEntries {
   type: 'annotation'
   label: string
   convention: string
   entries: Entry[]
 }
 
-export type Source = VendorCatalogue | ProducerCatalogue | AnnotationCatalogue
+export type Source = VendorEntries | ProducerEntries | AnnotationEntries
 
 // What one set's entries mean: its kinds, and the qualifiers that refine a kind, each with its
 // admitted values; "unknown" is among the kinds and among every qualifier's values. `prefix` asks
@@ -130,9 +130,9 @@ function cellList(text: string, separator = ';'): string[] {
   return text === '' ? [] : text.split(separator)
 }
 
-// A catalog.csv row's entry id: its software, location and name joined by `/`.
+// A catalog.csv row's entry id: its source, location and name joined by `/`.
 function rowEntryId(row: Row): string {
-  return `${row.software}/${row.location}/${row.name}`
+  return `${row.source}/${row.location}/${row.name}`
 }
 
 // A row's qualifier and value as one record, empty when the row has neither; half a pair, a pair
@@ -149,7 +149,7 @@ function rowPair(label: string, row: Row): Record<string, string> {
   return qualifier === '' ? {} : { [qualifier]: value }
 }
 
-// A set's keys from its terms.csv rows, the catalogue's root: each key's kind and PSI-MS terms, the
+// A set's keys from its terms.csv rows, the catalog's root: each key's kind and PSI-MS terms, the
 // same on every row of the key, and the qualifier values it fixes, one row per value; a row with
 // neither fixes none. apb-catalog checks the bundle's terms when it writes them.
 function termKeys(name: string, rows: Row[]): Key[] {
@@ -220,9 +220,9 @@ function rowEntry(bundle: Bundle, rows: Row[], address: EntryAddress, keys: Map<
   }
 }
 
-// One catalogue per software of versions.csv, each reviewing every level the bundle's entries name
-// for its versions, when the set has vendor entries; none otherwise.
-function vendorCatalogues(bundle: Bundle, name: string, entries: Map<string, Entry[]>): VendorCatalogue[] {
+// One vendor's entries per software of versions.csv, each reviewing every level the bundle's
+// entries name for its versions, when the set has vendor entries; none otherwise.
+function loadVendors(bundle: Bundle, name: string, entries: Map<string, Entry[]>): VendorEntries[] {
   if (entries.size === 0) return []
   const variants = new Map<string, Variant[]>()
   for (const found of ruleLevels(bundle)) {
@@ -266,11 +266,11 @@ interface DataPackage {
   resources: { name: string; schema: { fields: { name: string }[] } }[]
 }
 
-// One catalogue table of the bundle, read once; its columns must be those datapackage.json declares.
-function catalogueRows(bundle: Bundle, table: string): Row[] {
+// One catalog table of the bundle, read once; its columns must be those datapackage.json declares.
+function tableRows(bundle: Bundle, table: string): Row[] {
   return bundle.memo(`table:${table}`, () => {
-    const found = bundle.csv('catalogues', `${table}.csv`)
-    const datapackage = bundle.json('catalogues', 'datapackage.json') as unknown as DataPackage
+    const found = bundle.csv('data', `${table}.csv`)
+    const datapackage = bundle.json('data', 'datapackage.json') as unknown as DataPackage
     const resource = datapackage.resources.find((candidate) => candidate.name === table)
     const declared = resource?.schema.fields.map((field) => field.name) ?? []
     if (found.columns.join(',') !== declared.join(',')) {
@@ -286,8 +286,8 @@ export function boundEntry(entry: Entry, name: string): Entry {
   return { ...entry, entry_id, reference: { ...entry.reference, name, prefix: null } }
 }
 
-// The entries a vendor catalogue reviewed for one of its rule variants.
-export function entriesFor(vendor: VendorCatalogue, variant: Variant): Entry[] {
+// The entries a vendor reviewed for one of its rule variants.
+export function entriesFor(vendor: VendorEntries, variant: Variant): Entry[] {
   return vendor.entries.filter(
     (entry) =>
       entry.software_version_pattern.includes(variant.software_version_pattern) &&
@@ -304,7 +304,7 @@ function entryOn(entry: Entry, level: string): Entry | null {
   return { ...entry, entry_id: [source, version, level, ...rest].join('/'), reference: { ...entry.reference, level } }
 }
 
-// The entries a producer or annotation catalogue supplies on one level, those of every level included.
+// The entries a producer or annotation convention supplies on one level, those of every level included.
 export function entriesOn(source: Source, level: string): Entry[] {
   return source.entries.flatMap((entry) => entryOn(entry, level) ?? [])
 }
@@ -315,7 +315,7 @@ export function entrySource(entry: Entry): string {
 }
 
 // Whether a result's metadata records a producer's run.
-export function producerRan(producer: ProducerCatalogue, metadata: JsonObject): boolean {
+export function producerRan(producer: ProducerEntries, metadata: JsonObject): boolean {
   let section: JsonObject = metadata
   for (const [depth, key] of producer.requires.entries()) {
     if (!(key in section)) return false
@@ -327,11 +327,11 @@ export function producerRan(producer: ProducerCatalogue, metadata: JsonObject): 
   return true
 }
 
-export function pendingReason(producer: ProducerCatalogue): string {
+export function pendingReason(producer: ProducerEntries): string {
   return `${producer.producer} has not run on this result; ${producer.instruction}`
 }
 
-export function annotationApplies(annotation: AnnotationCatalogue, metadata: JsonObject): boolean {
+export function annotationApplies(annotation: AnnotationEntries, metadata: JsonObject): boolean {
   return annotation.convention in metadata
 }
 
@@ -350,32 +350,32 @@ export function keyAccepted(key: Key): Accepted {
 }
 
 interface ReviewedRule {
-  catalogue: VendorCatalogue
+  vendor: VendorEntries
   variant: Variant
 }
 
-// One packaged catalogue set: its vocabulary, vendor, producer and annotation catalogues and
+// One packaged set: its vocabulary, its vendors', producers' and annotations' entries and its
 // requirements, indexed by software and version. Producers hold the fields apps write after
 // conversion and annotations the sample-annotation fields; both apply to every software version. A
-// set made only of them has no vendor catalogue and needs no review.
-export class CatalogueSet {
+// set made only of them has no vendor entries and needs no review.
+export class LoadedSet {
   readonly name: string
   readonly vocabulary: SetVocabulary
   readonly vocabulary_version: string
   readonly description: { purpose: string; used_by: string[] }
-  readonly catalogues: VendorCatalogue[]
-  readonly producers: ProducerCatalogue[]
-  readonly annotations: AnnotationCatalogue[]
+  readonly vendors: VendorEntries[]
+  readonly producers: ProducerEntries[]
+  readonly annotations: AnnotationEntries[]
   readonly keys: Key[]
   readonly requirements: RequirementRow[]
   readonly #byVersion = new Map<string, ReviewedRule>()
 
   constructor(bundle: Bundle, name: string) {
-    const rows = (table: string): Row[] => catalogueRows(bundle, table).filter((row) => row.set === name)
+    const rows = (table: string): Row[] => tableRows(bundle, table).filter((row) => row.set === name)
     const heads = rows('sets')
     const head = heads[0]
     if (heads.length !== 1 || head === undefined) {
-      throw new Error(`unknown catalogue '${name}'; packaged: ${setNames(bundle).join(', ')}`)
+      throw new Error(`unknown set '${name}'; packaged: ${setNames(bundle).join(', ')}`)
     }
     const setVocab = setVocabulary(head, rows('kinds'), rows('qualifiers'), rows('qualifier_values'))
     const keys = termKeys(name, rows('terms'))
@@ -393,8 +393,8 @@ export class CatalogueSet {
     }
     const runs = rows('producers')
     const vendors = new Map<string, Entry[]>()
-    const producers: ProducerCatalogue[] = []
-    const annotations: AnnotationCatalogue[] = []
+    const producers: ProducerEntries[] = []
+    const annotations: AnnotationEntries[] = []
     for (const [source, entries] of bySource) {
       const run = runs.find((row) => row.producer === source)
       if (source.startsWith('annotation:')) {
@@ -410,28 +410,28 @@ export class CatalogueSet {
         })
       } else vendors.set(source, entries)
     }
-    const datapackage = bundle.json('catalogues', 'datapackage.json') as unknown as DataPackage
+    const datapackage = bundle.json('data', 'datapackage.json') as unknown as DataPackage
     this.name = name
     this.vocabulary = setVocab
     this.vocabulary_version = datapackage.version
     this.description = { purpose: head.purpose, used_by: cellList(head.used_by) }
-    this.catalogues = vendorCatalogues(bundle, name, vendors)
+    this.vendors = loadVendors(bundle, name, vendors)
     this.producers = producers
     this.annotations = annotations
     this.keys = keys
     this.requirements = termRequirements(rows('terms'))
     for (const row of this.requirements) this.key(row.key)
-    for (const catalogue of this.catalogues) {
-      for (const variant of catalogue.variants) {
-        const key = [catalogue.software_name, variant.software_version_pattern, variant.level].join('\x1f')
-        this.#byVersion.set(key, { catalogue, variant })
+    for (const vendor of this.vendors) {
+      for (const variant of vendor.variants) {
+        const key = [vendor.software_name, variant.software_version_pattern, variant.level].join('\x1f')
+        this.#byVersion.set(key, { vendor, variant })
       }
     }
   }
 
-  // Every catalogue of the set: vendor, producer and annotation.
+  // Every source of the set: vendors, producers and annotations.
   sources(): Source[] {
-    return [...this.catalogues, ...this.producers, ...this.annotations]
+    return [...this.vendors, ...this.producers, ...this.annotations]
   }
 
   // The rule reviewed for one software version's level, or null.
@@ -458,18 +458,18 @@ export class CatalogueSet {
     return this.requirements.find((row) => row.level === level && row.location === location && row.key === key) ?? null
   }
 
-  // Whether a level answers only once a vendor catalogue reviewed its rule.
+  // Whether a level answers only once the set reviewed its rule's vendor entries.
   get needsReview(): boolean {
-    return this.catalogues.length > 0
+    return this.vendors.length > 0
   }
 }
 
 export type { ReviewedRule }
 
-export function catalogueSet(bundle: Bundle, name: string): CatalogueSet {
-  return bundle.memo(`set:${name}`, () => new CatalogueSet(bundle, name))
+export function loadSet(bundle: Bundle, name: string): LoadedSet {
+  return bundle.memo(`set:${name}`, () => new LoadedSet(bundle, name))
 }
 
 export function setNames(bundle: Bundle): string[] {
-  return catalogueRows(bundle, 'sets').map((row) => row.set)
+  return tableRows(bundle, 'sets').map((row) => row.set)
 }

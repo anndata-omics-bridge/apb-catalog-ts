@@ -53,7 +53,7 @@ function requestMismatched(request: FieldRequest, entry: Entry): string[] {
 }
 
 // What the request asks that an entry leaves unknown: its qualifiers with the value unknown. A kind is
-// always known; a field whose meaning the reviewer could not establish is not catalogued.
+// always known; a field whose meaning the reviewer could not establish is not cataloged.
 function requestUndecided(request: FieldRequest, entry: Entry): string[] {
   return Object.entries(request.qualifiers)
     .filter(([name, accepted]) => entry.qualifiers[name] === UNKNOWN && !accepted.includes(UNKNOWN))
@@ -160,12 +160,12 @@ export class ReviewedLevel implements LevelView {
   }
 
   resolve(request: FieldRequest): Resolution {
-    const missing = `no reviewed ${this.rule.catalogue.software_name} ${this.rule.variant.software_version_pattern} entry on ${this.level} matches`
+    const missing = `no reviewed ${this.rule.vendor.software_name} ${this.rule.variant.software_version_pattern} entry on ${this.level} matches`
     return resolveEntries(this.entries, this.pending, request, missing)
   }
 }
 
-// A level of a set without vendor catalogues, answered by APB's own fields alone.
+// A level of a set without vendor entries, answered by APB's own fields alone.
 export class ProducedLevel implements LevelView {
   constructor(
     readonly level: string,

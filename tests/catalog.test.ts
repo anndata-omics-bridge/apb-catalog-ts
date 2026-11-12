@@ -19,12 +19,12 @@ after(() => served.close())
 test('Catalog answers every test-bundle case as apb-catalog does', (context) => {
   const mismatches = new Mismatches()
   for (const found of readCases('catalog.json') as unknown as CatalogCase[]) {
-    const label = `${found.catalogue} ${found.software} ${found.version}`
+    const label = `${found.set} ${found.software} ${found.software_version}`
     if (found.error !== undefined) {
-      assert.throws(() => new Catalog(bundle, found.software, found.version, found.catalogue), Error, label)
+      assert.throws(() => new Catalog(bundle, found.software, found.software_version, found.set), Error, label)
       continue
     }
-    const catalog = new Catalog(bundle, found.software, found.version, found.catalogue)
+    const catalog = new Catalog(bundle, found.software, found.software_version, found.set)
     for (const request of found.requests ?? []) {
       const slot = slotOf(catalog.levels, request.level, request.location)
       mismatches.compare(

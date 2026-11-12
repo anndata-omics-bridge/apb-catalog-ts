@@ -1,4 +1,4 @@
-// The catalogue tables' CSV: quoted fields keep commas, doubled quotes and line breaks.
+// The catalog tables' CSV: quoted fields keep commas, doubled quotes and line breaks.
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'

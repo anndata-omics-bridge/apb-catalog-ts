@@ -20,12 +20,12 @@ Download `apb-catalog-bundle.tar.gz` from an [apb-catalog release](https://githu
 
 ```ts
 import {
-  Bundle, Catalog, DataCatalog, UnresolvedField, catalogues
+  Bundle, Catalog, DataCatalog, UnresolvedField, sets
 } from '@anndata-omics-bridge/apb-catalog'
 
 const bundle = await Bundle.load('catalog/apb-catalog-bundle/manifest.json')
 bundle.version                       // '0.1.4'
-catalogues(bundle).map((row) => [row.catalogue, row.entries])
+sets(bundle).map((row) => [row.set, row.entries])
 // [['abundance_alpha', 45], ['confidence_alpha', 26], ['proteobench_entrapment_alpha', 7],
 //  ['apb_alpha', 181], ['obs_annotation_alpha', 7], ['fasta_peptides_alpha', 28],
 //  ['fasta_proteins_alpha', 4], ['chromatography_alpha', 58]]
@@ -33,7 +33,7 @@ catalogues(bundle).map((row) => [row.catalogue, row.entries])
 
 ## Names without data
 
-`Catalog` takes a software name and version and answers from the rules alone; its levels hold names:
+`Catalog` takes a software name and a software version, such as `'2.2.0'`, and answers from the rules alone; its levels hold names:
 
 ```ts
 const catalog = new Catalog(bundle, 'DIA-NN', '2.2.0', 'abundance_alpha')
@@ -114,7 +114,7 @@ level?.layers.has('Score')           // false
 level?.layers.has('pep')             // true
 ```
 
-A vendor may name a column as a key is named, as Sage names its quantification q-value `q_value`. A prefix makes the lookup exact: a set's prefix asks that set alone and never the level's own field, `v:` the level's own field alone and never the catalog; `catalogues(bundle)` lists each set's `prefix`:
+A vendor may name a column as a key is named, as Sage names its quantification q-value `q_value`. A prefix makes the lookup exact: a set's prefix asks that set alone and never the level's own field, `v:` the level's own field alone and never the catalog; `sets(bundle)` lists each set's `prefix`:
 
 ```ts
 level?.layers.name('c:pep')          // 'PEP': the confidence set alone

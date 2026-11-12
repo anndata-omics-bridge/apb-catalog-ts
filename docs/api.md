@@ -8,7 +8,7 @@ Everything is imported from `@anndata-omics-bridge/apb-catalog`. Each call answe
 | --- | --- |
 | `await Bundle.load(url)` | The catalog bundle, from the URL of its `manifest.json`; every file fetched once, revalidated with the server |
 | `bundle.version` | The bundle's version, such as `'0.1.4'` |
-| `bundle.csv(...path)`, `bundle.json(...path)` | One file of the bundle, by its path in it, such as `bundle.csv('catalogues', 'versions.csv')` |
+| `bundle.csv(...path)`, `bundle.json(...path)` | One file of the bundle, by its path in it, such as `bundle.csv('data', 'versions.csv')` |
 
 A bundle of another format than the package reads is refused: a newer one with "update @anndata-omics-bridge/apb-catalog".
 
@@ -35,8 +35,8 @@ A bundle of another format than the package reads is refused: a newer one with "
 
 | Constructor | Answers from | Python |
 | --- | --- | --- |
-| `new DataCatalog(bundle, result, catalogs, { enforce })` | One result, as `read_parsed_levels` returns it: the rule each level was converted with; the named sets alone, so `apb_alpha`, the fields `apb2 convert` writes, answers only when named; R's `DataCatalog$new(result, ...)` | `DataCatalog(result, *catalogs, enforce=None)` |
-| `new Catalog(bundle, software, version, catalog, { enforce })` | The packaged APB2 rule whose version pattern admits `version`; no data | `Catalog(software, version, catalog, enforce=None)` |
+| `new DataCatalog(bundle, result, sets, { enforce })` | One result, as `read_parsed_levels` returns it: the rule each level was converted with; the named sets alone, so `apb_alpha`, the fields `apb2 convert` writes, answers only when named; R's `DataCatalog$new(result, ...)` | `DataCatalog(result, *sets, enforce=None)` |
+| `new Catalog(bundle, software, software_version, set_name, { enforce })` | The packaged APB2 rule whose version pattern admits `software_version`, such as `'2.6.0'`; no data | `Catalog(software, software_version, set_name, enforce=None)` |
 
 | Member | `DataCatalog` | `Catalog` |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ A bundle of another format than the package reads is refused: a newer one with "
 | `description` | the first set's `purpose` and `used_by` | the set's |
 | `DataCatalog.answering_sets(bundle, result)` | `string[]`: the sets `new DataCatalog(bundle, result, [name])` opens, every set but one whose app has not run on the result or whose annotation it does not record; static, never throws; Python's `DataCatalog.answering_sets(result)` | — |
 
-- A key is one of a set's keys: a kind with the qualifier values it fixes, such as `intensity_norm_settings` (kind `intensity`, normalization `run_setting`); [Catalogues](https://anndata-omics-bridge.github.io/apb-catalog/catalogues/) lists them per set
+- A key is one of a set's keys: a kind with the qualifier values it fixes, such as `intensity_norm_settings` (kind `intensity`, normalization `run_setting`); [Sets](https://anndata-omics-bridge.github.io/apb-catalog/sets/) lists them per set
 - Composed sets: a key routes to the sets that define it; two sets naming different fields for one key on one level throw when the catalog is built; `keys()` and `fields()` cover every set
 - A level answers only for its own entity: `peptidoform_ion` for precursors, `protein` for protein groups
 
@@ -75,10 +75,10 @@ A bundle of another format than the package reads is refused: a newer one with "
 
 | Answer | Means |
 | --- | --- |
-| a field | Exactly one catalogued field matches |
+| a field | Exactly one cataloged field matches |
 | `null` | From `get`: the level's software version was reviewed and has no such field, or the name is neither a key nor the level's own; an absent level is not in `levels` |
 | `KeyError` | From `name` and `select` where `get` gives `null`; its `name` is `'KeyError'` |
-| `UnresolvedField` | Two fields match equally, an entry leaves a requested qualifier `unknown`, no catalogue reviewed the level's software version, or an app has not run, in `Catalog` or in a set with vendor entries too; `resolution.status` and the message name the reason and candidates |
+| `UnresolvedField` | Two fields match equally, an entry leaves a requested qualifier `unknown`, the set reviews no entries for the level's software version, or an app has not run, in `Catalog` or in a set with vendor entries too; `resolution.status` and the message name the reason and candidates |
 | `Error` | A misspelled set or qualifier, qualifiers with a name that is no key, a qualifier the key fixes, or a version no packaged rule admits |
 
 ## Requirements and `enforce`
@@ -99,9 +99,9 @@ A bundle of another format than the package reads is refused: a newer one with "
 
 | Call | Returns | Python |
 | --- | --- | --- |
-| `catalogues(bundle)` | One row per set: `catalogue`, `prefix`, `purpose`, `used_by`, `has_requirements`, `entries` | `catalogues()` |
-| `rule_coverage(bundle, set)` | Every packaged rule level checked against one set, one row per field, with `requirement` and `verdict` | `rule_coverage(set)` |
-| `catalogue_table(bundle, set?)` | Every set, or one, as one row per entry and software version pattern | `catalogue_table(catalogue=None)` |
+| `sets(bundle)` | One row per set: `set`, `prefix`, `purpose`, `used_by`, `has_requirements`, `entries` | `sets()` |
+| `rule_coverage(bundle, set_name)` | Every packaged rule level checked against one set, one row per field: `software`, `version`, `software_version_pattern`, `level`, `slot`, `table`, `name`, `key`, `kind`, one `qualifier.<name>` column per qualifier of the set, `producer`, `requirement`, `needs`, `verdict` | `rule_coverage(set_name)` |
+| `catalog_table(bundle, set_name?)` | The whole catalog, every set, or one set, as one row per entry and software version pattern: `set`, `source`, `version`, `software_version_pattern`, `level`, `slot`, `table`, `name`, `key`, `kind`, one `qualifier.<name>` column per qualifier, `requirement`, `entry_id` | `catalog_table(set_name=None)` |
 
 The columns are Python's; [apb-catalog's API](https://anndata-omics-bridge.github.io/apb-catalog/api/#the-long-table) describes them.
 
