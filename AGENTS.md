@@ -31,3 +31,7 @@ As apb-export-ui's `web/` and APB Studio's `viewer/`: TypeScript 7, strict; test
 | Build `dist/` | `make build` |
 | Docs site into `docs/.vitepress/dist` | `make docs` |
 | Docs, served while editing | `make docs-serve` |
+
+## Output style
+
+Every reply must follow the output style that `outputStyle` selects in [settings.json](/Users/wolski/.claude/settings.json), currently [Answer-first](/Users/wolski/.claude/output-styles/answer-first.md). Read that file if your harness does not load it. No exceptions for long, investigative or follow-up replies.
