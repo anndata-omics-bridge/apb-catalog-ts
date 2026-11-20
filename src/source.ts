@@ -43,7 +43,7 @@ export interface Key {
   key: string
   kind: string
   fixed: Record<string, string>
-  psi_ms: string[]
+  cv_accession: string[]
 }
 
 export interface Variant {
@@ -157,7 +157,7 @@ function termKeys(name: string, rows: Row[]): Key[] {
   for (const row of rows) grouped.set(row.key, [...(grouped.get(row.key) ?? []), row])
   return [...grouped].map(([key, found]) => {
     const one = (column: string): string[] => sortC([...new Set(found.map((row) => row[column] ?? ''))])
-    const [kinds, terms] = [one('kind'), one('psi_ms')]
+    const [kinds, terms] = [one('kind'), one('cv_accession')]
     const [kind] = kinds
     const [psi] = terms
     if (kind === undefined || psi === undefined || kinds.length !== 1 || terms.length !== 1) {
@@ -167,7 +167,7 @@ function termKeys(name: string, rows: Row[]): Key[] {
     }
     const fixed: Record<string, string> = {}
     for (const row of found) if (row.qualifier !== '') fixed[row.qualifier] = row.value
-    return { key, kind, fixed, psi_ms: cellList(psi) }
+    return { key, kind, fixed, cv_accession: cellList(psi) }
   })
 }
 
