@@ -9,7 +9,7 @@ apb-catalog's API in TypeScript for the web apps, published as `@anndata-omics-b
 - The bundle is served with the data and fetched by `Bundle.load(url)`; the package ships no bundle
 - `DataCatalog.load` starts from a result's provenance JSON (the Parquet result's `manifest.json`); lookups never fetch Parquet, data calls fetch one file once
 - `tests/catalog.test.ts`, `tests/data-catalog.test.ts` and `tests/tables.test.ts` run every answer the test bundle records; a change that makes TypeScript answer differently from Python is a bug here, or a change that belongs in apb-catalog first
-- Each source file mirrors one apb-catalog module and one apbCatalogR file: `source.ts`, `rules.ts`, `resolver.ts`, `catalog.ts`, `levels.ts`, `coverage.ts`, `table.ts`; `provenance.ts` replaces the R Parquet reader
+- Source files that mirror an apb-catalog module and an apbCatalogR file share its name: `source.ts`, `rules.ts`, `resolver.ts`, `catalog.ts`, `levels.ts`, `coverage.ts`, `table.ts`; `provenance.ts` replaces the R Parquet reader
 - `src/index.ts` is the only public module
 - `docs/` is the VitePress site published to GitHub Pages; every output it shows was run on the test bundle's synthetic results
 
