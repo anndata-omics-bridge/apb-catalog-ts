@@ -124,15 +124,40 @@ export class ProvenanceLevel {
     for (const [table, entry] of this.varm) {
       for (const column of entry.columns) found.add(addressKey('varm', table, column))
     }
+    for (const key of this.singleValued().keys()) found.add(key)
     return found
+  }
+
+  // The one value of each var and obs field apb2 left out because every row held it, by address
+  // key. A left-out layer is not listed: a constant matrix would fill its missing cells.
+  singleValued(): Map<string, Json> {
+    const found = new Map<string, Json>()
+    for (const location of ['var', 'obs'] as const) {
+      const names = this.#single()[location]
+      if (!isObject(names)) continue
+      for (const [name, field] of Object.entries(names)) {
+        if (isObject(field)) found.set(addressKey(location, null, name), field.value ?? null)
+      }
+    }
+    return found
+  }
+
+  // The names of the var or obs fields apb2 left out for holding one value.
+  leftOutNames(location: 'var' | 'obs'): string[] {
+    const names = this.#single()[location]
+    return isObject(names) ? Object.keys(names) : []
+  }
+
+  #single(): JsonObject {
+    const parse = isObject(this.apb.parse) ? this.apb.parse : {}
+    const result = isObject(parse.result) ? parse.result : {}
+    const fields = isObject(result.uninformative_fields) ? result.uninformative_fields : {}
+    return isObject(fields.single_valued) ? fields.single_valued : {}
   }
 
   // The single value of each field apb2 left out of the level, by address key.
   leftOut(): Map<string, string> {
-    const parse = isObject(this.apb.parse) ? this.apb.parse : {}
-    const result = isObject(parse.result) ? parse.result : {}
-    const fields = isObject(result.uninformative_fields) ? result.uninformative_fields : {}
-    const single = isObject(fields.single_valued) ? fields.single_valued : {}
+    const single = this.#single()
     const found = new Map<string, string>()
     for (const [location, names] of Object.entries(single)) {
       if (!isObject(names)) continue
@@ -209,10 +234,18 @@ export class Provenance {
   }
 
   // One obs or var column of a level.
+  // A field apb2 left out for holding one value answers that value on every row.
   async column(levelName: string, location: 'obs' | 'var', name: string): Promise<Column> {
     const level = this.level(levelName)
     const entry = location === 'obs' ? level.obs : level.var
-    return columnOf(await this.#column(this.#path(level, null, entry.file), name))
+    const url = this.#path(level, null, entry.file)
+    const single = level.singleValued()
+    const key = addressKey(location, null, name)
+    if (single.has(key)) {
+      const { metadata } = await this.#open(url)
+      return columnOf(new Array(Number(metadata.num_rows)).fill(single.get(key)))
+    }
+    return columnOf(await this.#column(url, name))
   }
 
   // Every column of a level's obs or var, in the result's order, each under its name.

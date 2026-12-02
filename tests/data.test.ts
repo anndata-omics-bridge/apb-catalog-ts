@@ -87,3 +87,14 @@ test('X is the primary layer, its runs and features the obs and var names', asyn
   assert.deepEqual(x.features, await level.var_names())
   assert.deepEqual([...(x.values[0] as Float64Array)], stored.map((row) => Number(row.obs_0)))
 })
+
+test('a var field apb2 left out for holding one value gives that value per feature', async () => {
+  const result = 'edge-single-valued'
+  const level = await ion(result, 'identity_alpha')
+  const vars = await rows(result, 'var.parquet')
+  const charge = await level.var.get('charge')
+  assert.ok(charge !== null)
+  assert.deepEqual(Array.from(charge, Number), vars.map(() => 2))
+  assert.deepEqual(Array.from((await level.var.get('Precursor_Charge')) ?? [], Number), vars.map(() => 2))
+  assert.equal(await (await ion(result, 'confidence_alpha')).layers.get('pep'), null, 'a left-out layer stays absent')
+})

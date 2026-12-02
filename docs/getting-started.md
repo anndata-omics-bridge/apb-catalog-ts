@@ -164,7 +164,7 @@ await sdrf?.obs.select(['group'])
 | Call | Throws |
 | --- | --- |
 | Spectronaut `abundance_alpha`, `protein` level: `layers.get('intensity_norm_settings', { aggregation: 'sum' })` | `UnresolvedField`, unknown: `PG_Quantity` leaves aggregation unknown |
-| apb-fasta's `var.get('peptide_in_fasta')` before apb-fasta ran | `UnresolvedField`, unknown: run `apb-fasta verify-peptides` |
+| `var.name(key)` where only apb-fasta's field answers and apb-fasta has not run, in a set that also has vendor fields | `UnresolvedField`, unknown: run `apb-fasta verify-peptides`; `get` returns `null`, as for a column the result lacks |
 | `layers.name('maxlfq')` where there is none | `KeyError`; `get` returns `null` |
 | `new Catalog(bundle, 'DIA-NN', '3.0', 'confidence_alpha')` | `Error`: no packaged DIA-NN rule admits version '3.0' |
 

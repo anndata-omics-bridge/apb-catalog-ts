@@ -27,8 +27,9 @@ export type Qualifiers = Record<string, string>
 // How a catalog answers keys on its levels.
 export interface Lookup {
   // The one field a key names on a level and location, narrowed by further qualifiers; null when
-  // the level has none.
-  field(level: string, location: Location, key: string, qualifiers: Qualifiers): EntryReference | null
+  // the level has none. With absentPending, a field whose app has not run is absent rather than
+  // unresolved.
+  field(level: string, location: Location, key: string, qualifiers: Qualifiers, absentPending: boolean): EntryReference | null
   // Every field a key names on a level and location.
   fields(level: string, location: Location, key: string): EntryReference[]
   // The keys a level offers at a location.
@@ -70,17 +71,18 @@ export class Slot<Value> {
   ) {}
 
   // The field a key names, narrowed by further qualifiers, else the level's own field of that name;
-  // null when it is neither. Throws UnresolvedField when the key names several fields or one the
-  // catalog cannot decide, and an Error for qualifiers with a name that is no key or that the key
+  // null when it is neither. A field whose app has not run on the result is absent, as AnnData's
+  // get finds no column; `name` says what to run. Throws UnresolvedField when the key names several
+  // fields or one the catalog cannot decide, and an Error for qualifiers with a name that is no key or that the key
   // fixes, qualifiers on a 'v:' name, a prefix of no composed set, or a key its set lacks.
   get(key: string, qualifiers: Qualifiers = {}): Value {
-    return this.read(this.reference(key, qualifiers))
+    return this.read(this.reference(key, qualifiers, true))
   }
 
   // The name of the field `get` reads, such as 'PEP'; `table/column` for a column of a varm table.
   // Throws KeyError where `get` gives null.
   name(key: string, qualifiers: Qualifiers = {}): string {
-    const reference = this.reference(key, qualifiers)
+    const reference = this.reference(key, qualifiers, false)
     if (reference === null) throw this.missing(key)
     return fieldName(reference)
   }
@@ -118,11 +120,11 @@ export class Slot<Value> {
     return { lookup: found, key, own: false }
   }
 
-  protected reference(name: string, qualifiers: Qualifiers): EntryReference | null {
+  protected reference(name: string, qualifiers: Qualifiers, absentPending: boolean): EntryReference | null {
     const route = this.route(name, qualifiers)
     const asked = Object.keys(qualifiers).length > 0
     if (route.lookup !== null && (route.lookup.known.has(route.key) || asked || !route.own)) {
-      const found = route.lookup.field(this.level, this.location, route.key, qualifiers)
+      const found = route.lookup.field(this.level, this.location, route.key, qualifiers, absentPending)
       if (found !== null || !route.own) return found
     }
     return this.own(route.key)
@@ -201,8 +203,11 @@ export class Level {
     const obsColumn = (reference: EntryReference): Promise<Column> => provenance.column(name, 'obs', reference.name as string)
     const layers = new Set(level.layerOrder.filter((found) => found !== level.primaryLayer))
     this.layers = new Slot(name, 'layers', lookup, orNull(layer), layers)
-    this.var = new Columns(name, 'var', lookup, orNull(varColumn), new Set(level.var.columns), frame(varColumn))
-    this.obs = new Columns(name, 'obs', lookup, orNull(obsColumn), new Set(level.obs.columns), frame(obsColumn))
+    // A field apb2 left out for holding one value reads as if its column were there.
+    const varNames = new Set([...level.var.columns, ...level.leftOutNames('var')])
+    const obsNames = new Set([...level.obs.columns, ...level.leftOutNames('obs')])
+    this.var = new Columns(name, 'var', lookup, orNull(varColumn), varNames, frame(varColumn))
+    this.obs = new Columns(name, 'obs', lookup, orNull(obsColumn), obsNames, frame(obsColumn))
   }
 
   // The primary layer, one array per run.

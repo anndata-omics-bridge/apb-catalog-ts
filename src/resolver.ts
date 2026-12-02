@@ -141,7 +141,8 @@ export interface LevelView {
   readonly level: string
   readonly entries: Entry[]
   readonly softwareVersionPattern: string | null
-  resolve(request: FieldRequest): Resolution
+  // With absentPending, a field whose producer has not run is absent rather than unknown.
+  resolve(request: FieldRequest, absentPending?: boolean): Resolution
 }
 
 // A level with a reviewed rule; `entries` are those whose fields the level holds. `pending`
@@ -159,9 +160,9 @@ export class ReviewedLevel implements LevelView {
     return this.rule.variant.software_version_pattern
   }
 
-  resolve(request: FieldRequest): Resolution {
+  resolve(request: FieldRequest, absentPending = false): Resolution {
     const missing = `no reviewed ${this.rule.vendor.software_name} ${this.rule.variant.software_version_pattern} entry on ${this.level} matches`
-    return resolveEntries(this.entries, this.pending, request, missing)
+    return resolveEntries(this.entries, absentPending ? [] : this.pending, request, missing)
   }
 }
 
@@ -175,8 +176,8 @@ export class ProducedLevel implements LevelView {
     readonly pending: Pending[] = [],
   ) {}
 
-  resolve(request: FieldRequest): Resolution {
-    return resolveEntries(this.entries, this.pending, request, `no entry on ${this.level} matches`)
+  resolve(request: FieldRequest, absentPending = false): Resolution {
+    return resolveEntries(this.entries, absentPending ? [] : this.pending, request, `no entry on ${this.level} matches`)
   }
 }
 

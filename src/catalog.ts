@@ -179,15 +179,16 @@ class Lookups {
     return { level, location, key, kind: found === null ? null : found.kind, qualifiers: { ...fixed, ...asked } }
   }
 
-  answer(request: FieldRequest): Resolution {
+  answer(request: FieldRequest, absentPending = false): Resolution {
     checkPredicate(this.set.vocabulary, request.kind, request.qualifiers)
     const view = this.views.get(request.level) ?? new AbsentLevel(request.level)
-    return view.resolve(request)
+    return view.resolve(request, absentPending)
   }
 
-  // The answer to one key; requirements were checked when the catalog opened.
-  lookup(level: string, location: Location, key: string, qualifiers: Qualifiers): Resolution {
-    return this.answer(this.request(level, location, key, qualifiers))
+  // The answer to one key; requirements were checked when the catalog opened. With absentPending,
+  // a field whose producer has not run is absent rather than unknown.
+  lookup(level: string, location: Location, key: string, qualifiers: Qualifiers, absentPending = false): Resolution {
+    return this.answer(this.request(level, location, key, qualifiers), absentPending)
   }
 
   // Every required or recommended field a bound level lacks, with its requirement set; a field the
@@ -204,9 +205,10 @@ class Lookups {
     return found
   }
 
-  // The one field asked for, null when the level has none.
-  find(level: string, location: Location, key: string, qualifiers: Qualifiers): EntryReference | null {
-    return this.lookup(level, location, key, qualifiers).found()
+  // The one field asked for, null when the level has none; with absentPending, also when only a
+  // field whose producer has not run would answer.
+  find(level: string, location: Location, key: string, qualifiers: Qualifiers, absentPending = false): EntryReference | null {
+    return this.lookup(level, location, key, qualifiers, absentPending).found()
   }
 
   // Every field one key names on a level: each match of an ambiguous answer. Throws UnresolvedField
@@ -238,7 +240,7 @@ class Lookups {
   // How this set alone answers keys, as a name with its prefix asks it.
   alone(): Lookup {
     return {
-      field: (level, location, key, qualifiers) => this.find(level, location, key, qualifiers),
+      field: (level, location, key, qualifiers, absentPending) => this.find(level, location, key, qualifiers, absentPending),
       fields: (level, location, key) => this.findAll(level, location, key),
       offered: (level, location) => this.keys(level, location),
       known: new Set(this.set.keys.map((key) => key.key)),
@@ -309,7 +311,7 @@ export class Catalog {
     const lookups = new Lookups(bundle, set_name, set, views)
     enforceSets([lookups], enforce)
     const lookup: Lookup = {
-      field: (level, location, key, qualifiers) => lookups.find(level, location, key, qualifiers),
+      field: (level, location, key, qualifiers, absentPending) => lookups.find(level, location, key, qualifiers, absentPending),
       fields: (level, location, key) => lookups.findAll(level, location, key),
       offered: (level, location) => lookups.keys(level, location),
       known: new Set(set.keys.map((key) => key.key)),
@@ -361,7 +363,7 @@ export class DataCatalog {
     enforceSets([...this.#sets.values()], enforce)
     this.#provenance = provenance
     const lookup: Lookup = {
-      field: (level, location, key, qualifiers) => this.#find(level, location, key, qualifiers),
+      field: (level, location, key, qualifiers, absentPending) => this.#find(level, location, key, qualifiers, absentPending),
       fields: (level, location, key) => this.#keyFields(level, location, key),
       offered: (level, location) => this.#offered(level, location),
       known: this.#known,
@@ -415,10 +417,10 @@ export class DataCatalog {
   }
 
   // The field one key names, asked of every set that defines the key; the first found.
-  #find(level: string, location: Location, key: string, qualifiers: Qualifiers): EntryReference | null {
+  #find(level: string, location: Location, key: string, qualifiers: Qualifiers, absentPending: boolean): EntryReference | null {
     let found: EntryReference | null = null
     for (const lookups of this.#defining(key, qualifiers)) {
-      const reference = lookups.find(level, location, key, qualifiers)
+      const reference = lookups.find(level, location, key, qualifiers, absentPending)
       found = found ?? reference
     }
     return found
@@ -515,10 +517,13 @@ function checkSharedKeys(sets: Map<string, Lookups>): void {
 // The rows of one level's fields: those it holds, and for a reviewed level those it lacks, with the
 // single value of a field apb2 left out.
 function levelFields(lookups: Lookups, view: LevelView, level: ProvenanceLevel): TableRow[] {
-  const rows = present(lookups.rows(view, view.entries))
+  const leftOut = level.leftOut()
+  const rows = present(lookups.rows(view, view.entries)).map((row, index) => ({
+    ...row,
+    constant: leftOut.get(referenceKey((view.entries[index] as Entry).reference)) ?? null,
+  }))
   if (!(view instanceof ReviewedLevel)) return rows
   const held = new Set(view.entries.map((entry) => entry.entry_id))
-  const leftOut = level.leftOut()
   const absent = entriesFor(view.rule.vendor, view.rule.variant).filter((entry) => !held.has(entry.entry_id))
   const absentRows = lookups.rows(view, absent).map((row, index) => ({
     ...row,
